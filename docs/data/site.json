@@ -13,7 +13,7 @@
   "showPrice": true,
   "formUrl": ""
  },
- "nextId": 5,
+ "nextId": 6,
  "lands": [
   {
    "id": 1,
@@ -113,6 +113,33 @@
    "published": true,
    "images": [],
    "updated": "2026-11-17"
+  },
+  {
+   "id": 5,
+   "title": "ระยอง",
+   "type": "ที่ดินเปล่า",
+   "deed": "โฉนด (น.ส.4จ.)",
+   "province": "ระยอง",
+   "district": "ปลวดแดง",
+   "subdistrict": "ปลวกแดง",
+   "address": "",
+   "rai": 15,
+   "ngan": 0,
+   "wa": 0,
+   "price": 0,
+   "road": "",
+   "utilities": "",
+   "desc": "",
+   "lat": "",
+   "lng": "",
+   "status": "available",
+   "featured": true,
+   "published": false,
+   "images": [],
+   "listed": "2026-12-01",
+   "soldDate": "",
+   "updated": "2026-12-01"
   }
- ]
+ ],
+ "rev": 1796113887522
 }
