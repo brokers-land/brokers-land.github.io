@@ -134,12 +134,12 @@
    "lng": "",
    "status": "available",
    "featured": true,
-   "published": false,
+   "published": true,
    "images": [],
    "listed": "2026-12-01",
    "soldDate": "",
    "updated": "2026-12-01"
   }
  ],
- "rev": 1796113887522
+ "rev": 1796114021143
 }
