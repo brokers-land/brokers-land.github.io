@@ -132,14 +132,14 @@
    "desc": "",
    "lat": "",
    "lng": "",
-   "status": "reserved",
+   "status": "sold",
    "featured": true,
    "published": true,
    "images": [],
    "listed": "2026-12-01",
-   "soldDate": "",
+   "soldDate": "2026-12-01",
    "updated": "2026-12-01"
   }
  ],
- "rev": 1796114073103
+ "rev": 1796114125782
 }
