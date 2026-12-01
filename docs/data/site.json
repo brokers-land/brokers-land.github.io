@@ -130,8 +130,8 @@
    "road": "",
    "utilities": "",
    "desc": "",
-   "lat": "",
-   "lng": "",
+   "lat": 125802.7,
+   "lng": 1011325.4,
    "status": "available",
    "featured": true,
    "published": true,
@@ -141,5 +141,5 @@
    "updated": "2026-12-01"
   }
  ],
- "rev": 1796133896767
+ "rev": 1796134037245
 }
