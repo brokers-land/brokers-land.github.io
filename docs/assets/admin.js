@@ -250,7 +250,8 @@
       capture(); if (done) done(); rebaseAll(); render();
       if (wasEdit && !ui.edit) window.scrollTo(0, 0);
       B.toast(msg);
-      try { localStorage.setItem('bl-saved', String(next.rev)); } catch (e) {} // บอกหน้าลูกค้าที่เปิดค้างในเครื่องนี้ให้โหลดใหม่
+      // ส่งข้อมูลชุดใหม่ (เฉพาะส่วนที่เป็นสาธารณะ) ให้หน้าลูกค้าในเบราว์เซอร์นี้ จะได้เปลี่ยนทันที
+      try { localStorage.setItem('bl-saved', JSON.stringify(split(next).pub)); } catch (e) { try { localStorage.removeItem('bl-saved'); } catch (e2) {} }
       watchLive(next.rev);
     }, function (err) {
       ui.busy = false; ui.saving = '';

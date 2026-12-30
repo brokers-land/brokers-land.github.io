@@ -279,7 +279,7 @@
       .catch(function () {}).then(function () { loading = false; });
   }
   function start() {
-    Promise.all([loadSite(), loadFresh()]).then(function () {
+    Promise.all([loadSite().then(readSaved), loadFresh()]).then(function () {
       booting = false;
       if (!STATE) { app.innerHTML = '<div class="loading">โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าอีกครั้ง</div>'; return; }
       if (route().view === 'land' && !findLand(route().id)) render(); // รอครบทั้งสองทางแล้วจึงบอกว่าไม่พบ
@@ -287,11 +287,15 @@
   }
   function comeBack() { if (!STATE) return; loadSite(); if (Date.now() - freshAt > FRESH_GAP) loadFresh(); }
 
-  // admin เพิ่งบันทึกในเบราว์เซอร์เดียวกัน: โหลดใหม่ทันที (GitHub อาจใช้เวลา 1–3 วินาทีกว่าจะตอบชุดใหม่)
-  window.addEventListener('storage', function (e) {
-    if (e.key !== 'bl-saved' || !e.newValue) return;
-    [0, 2000, 4000, 8000].forEach(function (ms) { setTimeout(function () { if (STATE && n(STATE.rev) < n(e.newValue)) loadFresh(); }, ms); });
-  });
+  // admin เพิ่งบันทึกในเบราว์เซอร์เดียวกัน: ใช้ข้อมูลชุดนั้นได้เลย ไม่ต้องถาม GitHub
+  function applySaved(text) { if (STATE && text && text.charAt(0) === '{') try { apply(text, true); } catch (e) {} }
+  // เปิดหน้าใหม่ภายใน 10 นาทีหลังบันทึก: ใช้ชุดที่ admin ฝากไว้ ถึงโควตา GitHub เต็มก็ยังเห็นของใหม่
+  function readSaved() {
+    var text = ''; try { text = localStorage.getItem('bl-saved') || ''; } catch (e) {}
+    var m = /"rev":(\d+)/.exec(text.slice(-40));
+    if (m && Date.now() - n(m[1]) < 10 * 60 * 1000) applySaved(text);
+  }
+  window.addEventListener('storage', function (e) { if (e.key === 'bl-saved') applySaved(e.newValue); });
 
   // รูปที่เพิ่งลงยังไม่ขึ้นบนเว็บ: ดึงจาก GitHub ก่อน ถ้าไม่มีจริง ๆ ใช้ภาพแทน
   app.addEventListener('error', function (e) {
