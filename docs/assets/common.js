@@ -120,7 +120,7 @@
   }
 
   window.BL = {
-    STATUS: STATUS, STATUS_TIP: STATUS_TIP, DEED_TIP: DEED_TIP, TYPES: TYPES, DEEDS: DEEDS,
+    logo: logo, STATUS: STATUS, STATUS_TIP: STATUS_TIP, DEED_TIP: DEED_TIP, TYPES: TYPES, DEEDS: DEEDS,
     areaTip: areaTip, perWaTip: perWaTip, info: info, fmtDate: fmtDate, skCards: skCards, skHome: skHome, skTable: skTable, esc: esc, n: n, fmt: fmt, totalWa: totalWa, deedNotation: deedNotation,
     priceShort: priceShort, perWa: perWa, locText: locText, code: code, hasCoords: hasCoords, safeHttps: safeHttps,
     imgSrc: imgSrc, plotSvg: plotSvg, cover: cover, card: card, header: header, footer: footer, toast: toast

@@ -288,6 +288,15 @@
   }
 
   // ---------- render ----------
+  var ICON_PATH = {
+    land: '<path d="M4 7l6-3 5 2 5-2v13l-5 3-6-3-5 2z"/><path d="M9 4.5V17M15 6v13.5"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.800a3.500 3.500 0 010 6.400M18.500 14.500c1.700.9 2.700 2.700 3 5.500"/>',
+    gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    reload: '<path d="M20 5v5h-5"/><path d="M19.500 10a8 8 0 10.500 4"/>',
+    out: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
+    exit: '<path d="M10 4H5a1 1 0 00-1 1v14a1 1 0 001 1h5M15 8l4 4-4 4M19 12H9"/>'
+  };
+  function svgIcon(k) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICON_PATH[k] + '</svg>'; }
   function page(body) {
     var s = S || { siteName: 'Brokers Land', tagline: 'ระบบผู้ดูแล' };
     var nav = '<a class="btn ghost sm" href="./" target="_blank" rel="noopener">ดูหน้าเว็บ</a>' + (token && STATE ? '<button class="btn ghost sm" data-logout>ออกจากระบบ</button>' : '');
@@ -299,15 +308,17 @@
     if (!token || !STATE || ui.loginBusy) { document.body.classList.add('is-auth'); app.innerHTML = loginPage(ui.loginError); drawAuthContours(); return; }
     document.body.classList.remove('is-auth');
     var lv = ui.live || {};
-    var body = '<section class="wrap">' +
-      '<div id="live" class="note' + (lv.state === 'err' ? ' err' : '') + '" style="margin-top:16px"' + (lv.text ? '' : ' hidden') + '>' + esc(lv.text || '') + '</div>' +
-      (ui.error ? '<div class="note err" style="margin-top:16px">' + esc(ui.error) + '</div>' : '') +
-      '<div class="tabs"><button class="btn ghost" data-tab="lands" aria-pressed="' + (ui.tab === 'lands') + '">ประกาศที่ดิน</button>' +
-      (window.CRM ? '<button class="btn ghost" data-tab="crm" aria-pressed="' + (ui.tab === 'crm') + '">ลูกค้า</button>' : '') +
-      '<button class="btn ghost" data-tab="site" aria-pressed="' + (ui.tab === 'site') + '">ตั้งค่าเว็บไซต์</button>' +
-      '<button class="btn ghost sm" data-reload data-tip="ดึงข้อมูลล่าสุดจาก GitHub (ถ้ามีคนแก้จากเครื่องอื่น)">โหลดข้อมูลล่าสุด</button></div>' +
-      (ui.loading ? B.skTable(5) : ui.tab === 'crm' ? window.CRM.html() : ui.tab === 'site' ? siteForm() : (ui.edit ? landForm() : landTable())) + '</section>';
-    app.innerHTML = page(body);
+    var tabs = [['lands', 'ประกาศที่ดิน', 'land']].concat(window.CRM ? [['crm', 'ลูกค้า', 'users']] : [], [['site', 'ตั้งค่าเว็บไซต์', 'gear']]);
+    var cur = tabs.filter(function (t) { return t[0] === ui.tab; })[0] || tabs[0];
+    app.innerHTML = '<div class="shell"><aside class="rail"><a class="rail-logo" href="admin.html" aria-label="' + esc(S.siteName) + '">' + B.logo() + '</a><nav aria-label="เมนูหลัก">' +
+      tabs.map(function (t) { return '<button data-tab="' + t[0] + '" aria-pressed="' + (t === cur) + '">' + svgIcon(t[2]) + '<span>' + t[1] + '</span></button>'; }).join('') + '</nav></aside>' +
+      '<div class="shell-main"><header class="shell-top"><h1>' + cur[1] + '</h1>' +
+      '<button class="btn ghost sm" data-reload aria-label="โหลดข้อมูลล่าสุด" data-tip="ดึงข้อมูลล่าสุดจาก GitHub (ถ้ามีคนแก้จากเครื่องอื่น)">' + svgIcon('reload') + '<span>โหลดข้อมูลล่าสุด</span></button>' +
+      '<a class="btn ghost sm" href="./" target="_blank" rel="noopener" aria-label="ดูหน้าเว็บ">' + svgIcon('out') + '<span>ดูหน้าเว็บ</span></a>' +
+      '<button class="btn ghost sm" data-logout aria-label="ออกจากระบบ">' + svgIcon('exit') + '<span>ออกจากระบบ</span></button></header><main class="shell-body">' +
+      '<div id="live" class="note' + (lv.state === 'err' ? ' err' : '') + '"' + (lv.text ? '' : ' hidden') + '>' + esc(lv.text || '') + '</div>' +
+      (ui.error ? '<div class="note err">' + esc(ui.error) + '</div>' : '') +
+      (ui.loading ? B.skTable(5) : ui.tab === 'crm' ? window.CRM.html() : ui.tab === 'site' ? siteForm() : (ui.edit ? landForm() : landTable())) + '</main></div></div>';
     if (ui.edit) updateCalc();
     filterLands();
     if (window.CRM) window.CRM.mount();
