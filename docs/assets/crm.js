@@ -10,8 +10,10 @@
 
   var ctx = null; // { gh, lands } จาก admin.js
   var st;
-  function reset() {
-    st = { state: 'idle', data: null, sha: null, view: 'list', cid: null, form: null, logs: {}, editLog: null, busy: false, error: '', q: '', land: '', status: '', day: '', gen: (st ? st.gen : 0) + 1 };
+  // keep = เก็บสิ่งที่พิมพ์ค้างไว้ (Token หมดอายุ) แต่ล้างข้อมูลลูกค้าที่โหลดมา
+  function reset(keep) {
+    var old = keep && st ? st : { forms: {}, logs: {}, edits: {} };
+    st = { state: 'idle', data: null, sha: null, view: 'list', cid: null, form: null, forms: old.forms, logs: old.logs, edits: old.edits, back: false, editLog: null, busy: false, error: '', q: '', land: '', status: '', day: '', gen: (st ? st.gen : 0) + 1 };
   }
   reset();
 
@@ -37,11 +39,13 @@
   function put(change, msg) {
     var next = JSON.parse(JSON.stringify(st.data));
     change(next);
+    if (JSON.stringify(next) === JSON.stringify(st.data)) return Promise.resolve(); // ไม่มีอะไรเปลี่ยน หรือบันทึกเข้าไปแล้วรอบก่อน
     var body = { message: msg, content: toB64(JSON.stringify(next, null, 1) + '\n') };
     if (st.sha) body.sha = st.sha;
     return ctx.gh('PUT', REPO + '/contents/' + FILE, body).then(function (r) { st.data = next; st.sha = r.content.sha; });
   }
   function errText(e) {
+    if (e.code === 'clash') return e.text;
     if (e.code === 'gone') return 'ลูกค้าหรือบันทึกนี้ถูกลบไปแล้วจากเครื่องอื่น';
     if (e.code === 'public') return 'ยังไม่ได้บันทึก เพราะ repository ' + CFG.crmRepo + ' เป็นแบบสาธารณะ ต้องเปลี่ยนเป็น Private ก่อน';
     if (e.code === 'missing') return 'ไม่พบ repository ' + CFG.crmRepo + ' หรือ Token ไม่มีสิทธิ์เข้าถึง';
@@ -59,8 +63,12 @@
       return fetchData().then(function (r) { st.data = r.data; st.sha = r.sha; return put(change, msg); });
     }).then(function () {
       if (gen !== st.gen) return;
-      st.busy = false; if (done) done(); draw(); B.toast(toast);
-    }, function (e) { if (gen !== st.gen) return; st.busy = false; st.error = errText(e); draw(); });
+      st.busy = false; if (done) done(); st.error = sync(); draw(); B.toast(toast);
+    }, function (e) {
+      if (gen !== st.gen) return;
+      st.busy = false; sync();
+      st.error = errText(e) + (e.status || e.code ? '' : ' · กดบันทึกอีกครั้งได้เลย ระบบจะไม่บันทึกซ้ำ'); draw();
+    });
   }
   function load() {
     var gen = st.gen;
@@ -68,7 +76,7 @@
     return fetchData().then(function (r) {
       if (gen !== st.gen) return;
       st.data = r.data; st.sha = r.sha; st.state = 'ready';
-      if (st.cid) { var c = find(st.data, st.cid); if (c) st.form = toForm(c); else { st.view = 'list'; st.cid = null; } }
+      st.error = sync();
       draw();
     }, function (e) {
       if (gen !== st.gen) return;
@@ -90,9 +98,66 @@
   function statusOpts(cur) { return Object.keys(STATUS).map(function (k) { return opt(k, STATUS[k], cur); }).join(''); }
   function active(c) { return c.status === 'talking' || c.status === 'visit'; }
   function due(c) { return active(c) && c.follow && c.follow <= today(); }
-  function blankLog() { return { date: today(), ch: CHANNEL[0], text: '' }; }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+  function blankLog() { return { uid: uid(), date: today(), ch: CHANNEL[0], text: '' }; }
   function logDraft() { var k = st.cid || 'new'; return st.logs[k] || (st.logs[k] = blankLog()); }
   function toForm(c) { return { name: c.name, phone: c.phone, line: c.line, status: c.status, follow: c.follow, note: c.note, lands: c.lands.slice() }; }
+
+  // ---------- ร่างที่ยังไม่บันทึก ----------
+  // st.forms[รหัสลูกค้า หรือ 'new'] = { f: ค่าที่พิมพ์, base: ค่าตอนเปิด, uid: รหัสกันบันทึกซ้ำของลูกค้าใหม่ }
+  var LABEL = { name: 'ชื่อ', phone: 'เบอร์โทร', line: 'LINE', status: 'สถานะ', follow: 'วันนัดติดตาม', note: 'หมายเหตุ', lands: 'แปลงที่สนใจ' };
+  function norm(k, v) { return k === 'lands' ? v.slice().sort().join() : String(v == null ? '' : v).replace(/\r\n/g, '\n').trim(); }
+  function same(k, a, b) { return norm(k, a) === norm(k, b); }
+  function changed(h) { return Object.keys(LABEL).filter(function (k) { return !same(k, h.f[k], h.base[k]); }); }
+  function clashes(h, c) { return changed(h).filter(function (k) { return !same(k, c[k], h.base[k]) && !same(k, c[k], h.f[k]); }); }
+  function clashText(c, keys) {
+    return 'ข้อมูลของ ' + c.name + ' ถูกแก้จากเครื่องอื่น: ' + keys.map(function (k) {
+      var v = k === 'status' ? STATUS[c[k]] : k === 'lands' ? c[k].map(landName).join(', ') : k === 'follow' && c[k] ? B.fmtDate(c[k]) : c[k];
+      return LABEL[k] + ' เป็น "' + (v || 'ว่าง') + '"';
+    }).join(', ') + ' · ถ้าบันทึกอีกครั้ง ค่าที่คุณพิมพ์จะทับ';
+  }
+  function byUid(list, id) { return id ? list.filter(function (x) { return x.uid === id; })[0] : null; }
+  function hasText(g) { return !!(g && g.text.trim()); }
+  function openForm(key, fresh) {
+    var h = st.forms[key];
+    st.back = !!(h && changed(h).length) || (key === 'new' && hasText(st.logs['new']));
+    if (!st.back) { h = st.forms[key] = { f: fresh, base: JSON.parse(JSON.stringify(fresh)), uid: uid() }; if (key === 'new') delete st.logs['new']; }
+    st.form = h.f;
+  }
+  // หลังได้ข้อมูลชุดใหม่: ช่องที่ไม่ได้แก้ใช้ค่าล่าสุด ช่องที่แก้ไว้คงเดิม คืนข้อความเตือนถ้าแก้ชนกัน
+  function sync() {
+    var warn = [];
+    var n = st.forms['new'], made = n && byUid(st.data.customers, n.uid);
+    if (made) { // บันทึกเข้าไปแล้วตั้งแต่รอบที่เน็ตหลุด
+      delete st.forms['new']; delete st.logs['new'];
+      if (st.view === 'new') { open(made.id); B.toast('ลูกค้าคนนี้บันทึกไว้แล้ว'); }
+    }
+    Object.keys(st.forms).forEach(function (key) {
+      if (key === 'new') return;
+      var h = st.forms[key], c = find(st.data, Number(key));
+      if (!c) { delete st.forms[key]; return; }
+      var bad = clashes(h, c); if (bad.length) warn.push(clashText(c, bad));
+      var mine = changed(h), latest = toForm(c);
+      Object.keys(LABEL).forEach(function (k) { if (mine.indexOf(k) < 0) h.f[k] = latest[k]; });
+      h.base = toForm(c);
+    });
+    Object.keys(st.logs).forEach(function (key) {
+      if (key === 'new') return;
+      var c = find(st.data, Number(key)); if (!c || byUid(c.logs, st.logs[key].uid)) delete st.logs[key];
+    });
+    Object.keys(st.edits).forEach(function (key) {
+      var c = find(st.data, Number(key)); if (!c || !c.logs.some(function (l) { return l.id === st.edits[key].id; })) delete st.edits[key];
+    });
+    if (st.cid) { if (find(st.data, st.cid)) st.editLog = st.edits[st.cid] || null; else { st.view = 'list'; st.cid = null; st.editLog = null; } }
+    return warn.join(' / ');
+  }
+  function isDirty() {
+    return Object.keys(st.forms).some(function (k) { return changed(st.forms[k]).length; }) || Object.keys(st.logs).some(function (k) { return hasText(st.logs[k]); }) ||
+      Object.keys(st.edits).some(function (k) {
+        var c = st.data && find(st.data, Number(k)), e = st.edits[k], l = c && c.logs.filter(function (x) { return x.id === e.id; })[0];
+        return !l || l.text !== e.text || l.date !== e.date || l.ch !== e.ch;
+      });
+  }
 
   // ---------- หน้าจอ ----------
   function draw() {
@@ -196,6 +261,7 @@
       (isNew ? '' : '<button class="btn danger" type="button" data-crm="del" data-tip="ลบลูกค้าและบันทึกการคุยทั้งหมด กดสองครั้งเพื่อยืนยัน">ลบลูกค้า</button>') + '</div></div></fieldset></form>';
     var back = '<div class="crm-head"><button class="crm-back" data-crm="back"' + dis + '>← ' + (st.from === 'day' ? 'บันทึกรายวัน' : 'ลูกค้าทั้งหมด') + '</button>' +
       '<span class="muted" aria-hidden="true">/</span><h1>' + (c ? esc(c.name) : 'เพิ่มลูกค้า') + '</h1></div>';
+    if (st.back && !st.busy) back += '<div class="note">มีสิ่งที่พิมพ์ไว้แต่ยังไม่บันทึก ระบบเก็บไว้ให้แล้ว <button type="button" class="btn ghost sm" data-crm="discard">ทิ้งที่พิมพ์ไว้</button></div>';
     if (isNew) return back + '<div class="crm-one">' + info + '</div>';
     var logs = c.logs.slice().sort(byNew).map(function (l) {
       return '<div class="crm-log"><div class="crm-log-h"><b>' + esc(B.fmtDate(l.date, true)) + '</b><span class="muted">' + esc(l.ch) + '</span><span class="crm-log-a">' +
@@ -225,6 +291,11 @@
     else if (t.id === 'crm-day') { st.day = t.value; drawDays(); }
     else readForms();
   }
+  function putLog(d, c, g) {
+    var l = byUid(c.logs, g.uid);
+    if (!l) { l = { id: d.nextLog++, uid: g.uid }; c.logs.push(l); }
+    l.date = g.date; l.ch = g.ch; l.text = g.text;
+  }
   function onSubmit(e) {
     if (e.target.id !== 'crm-form' && e.target.id !== 'crm-log') return;
     e.preventDefault(); if (st.busy) return;
@@ -234,14 +305,20 @@
       if (!f.name) { st.error = 'กรุณากรอกชื่อลูกค้า'; draw(); return; }
       if (st.view === 'new') {
         g = JSON.parse(JSON.stringify(logDraft())); g.text = g.text.trim();
-        var newId;
+        var newId, h = st.forms['new'];
         save(function (d) {
-          newId = d.nextId++;
-          var c = Object.assign({ id: newId, created: today(), updated: today(), logs: [] }, f);
-          if (g.text) c.logs.push({ id: d.nextLog++, date: g.date, ch: g.ch, text: g.text });
-          d.customers.push(c);
-        }, 'Add customer', 'เพิ่มลูกค้าแล้ว', function () { delete st.logs['new']; open(newId); });
-      } else save(function (d) { Object.assign(must(d, cid), f, { updated: today() }); }, 'Update customer ' + cid, 'บันทึกข้อมูลลูกค้าแล้ว');
+          // กดบันทึกซ้ำหลังเน็ตหลุด: ถ้ารอบก่อนเข้าไปแล้วให้แก้คนเดิม ไม่เพิ่มคนใหม่
+          var c = byUid(d.customers, h.uid);
+          if (!c) { c = { id: d.nextId++, uid: h.uid, created: today(), updated: today(), logs: [] }; d.customers.push(c); }
+          newId = c.id; Object.assign(c, f);
+          if (g.text) putLog(d, c, g);
+        }, 'Add customer', 'เพิ่มลูกค้าแล้ว', function () { delete st.logs['new']; delete st.forms['new']; open(newId); });
+      } else save(function (d) {
+        // เขียนเฉพาะช่องที่แก้ ช่องอื่นอาจถูกแก้จากเครื่องอื่นไปแล้ว
+        var c = must(d, cid), h = st.forms[cid], keys = changed(h), bad = clashes(h, c);
+        if (bad.length) { var e = fail('clash'); e.text = 'ยังไม่ได้บันทึก · ' + clashText(c, bad); throw e; }
+        keys.forEach(function (k) { c[k] = f[k]; }); if (keys.length) c.updated = today();
+      }, 'Update customer ' + cid, 'บันทึกข้อมูลลูกค้าแล้ว');
       return;
     }
     var ed = st.editLog; g = JSON.parse(JSON.stringify(ed || logDraft())); g.text = g.text.trim();
@@ -250,10 +327,10 @@
     if (ed) save(function (d) {
       var l = must(d, cid).logs.filter(function (x) { return x.id === g.id; })[0]; if (!l) throw fail('gone');
       l.date = g.date; l.ch = g.ch; l.text = g.text;
-    }, 'Edit log ' + g.id, 'แก้ไขบันทึกแล้ว', function () { st.editLog = null; });
-    else save(function (d) { must(d, cid).logs.push({ id: d.nextLog++, date: g.date, ch: g.ch, text: g.text }); }, 'Add log for customer ' + cid, 'บันทึกการคุยแล้ว', function () { delete st.logs[cid]; });
+    }, 'Edit log ' + g.id, 'แก้ไขบันทึกแล้ว', function () { st.editLog = null; delete st.edits[cid]; });
+    else save(function (d) { putLog(d, must(d, cid), g); }, 'Add log for customer ' + cid, 'บันทึกการคุยแล้ว', function () { delete st.logs[cid]; });
   }
-  function open(id) { st.view = 'detail'; st.cid = id; st.form = toForm(find(st.data, id)); st.editLog = null; st.error = ''; }
+  function open(id) { st.view = 'detail'; st.cid = id; openForm(id, toForm(find(st.data, id))); st.editLog = st.edits[id] || null; st.error = ''; }
   function armed(b, text) {
     if (b.classList.contains('armed')) return true;
     b.classList.add('armed'); b.textContent = 'ยืนยันลบ';
@@ -268,9 +345,10 @@
     if (a === 'del') { if (armed(b, 'ลบลูกค้า')) save(function (d) { d.customers = d.customers.filter(function (c) { return c.id !== cid; }); }, 'Delete customer ' + cid, 'ลบลูกค้าแล้ว', function () { st.view = 'list'; st.cid = null; }); return; }
     if (a === 'dellog') { if (armed(b, 'ลบ')) save(function (d) { var c = must(d, cid); c.logs = c.logs.filter(function (l) { return l.id !== id; }); }, 'Delete log ' + id, 'ลบบันทึกแล้ว', function () { if (st.editLog && st.editLog.id === id) st.editLog = null; }); return; }
     if (a === 'open') { st.from = st.view; open(id); }
-    else if (a === 'new') { st.from = 'list'; st.view = 'new'; st.cid = null; st.editLog = null; st.error = ''; st.form = { name: '', phone: '', line: '', status: 'talking', follow: '', note: '', lands: st.land ? [Number(st.land)] : [] }; }
-    else if (a === 'editlog') { st.editLog = Object.assign({}, find(st.data, cid).logs.filter(function (l) { return l.id === id; })[0]); }
-    else if (a === 'canceledit') st.editLog = null;
+    else if (a === 'new') { st.from = 'list'; st.view = 'new'; st.cid = null; st.editLog = null; st.error = ''; openForm('new', { name: '', phone: '', line: '', status: 'talking', follow: '', note: '', lands: st.land ? [Number(st.land)] : [] }); }
+    else if (a === 'discard') { var dk = st.view === 'new' ? 'new' : cid; delete st.forms[dk]; if (dk === 'new') { delete st.logs['new']; openForm('new', { name: '', phone: '', line: '', status: 'talking', follow: '', note: '', lands: [] }); } else open(cid); }
+    else if (a === 'editlog') { st.editLog = st.edits[cid] = Object.assign({}, find(st.data, cid).logs.filter(function (l) { return l.id === id; })[0]); }
+    else if (a === 'canceledit') { st.editLog = null; delete st.edits[cid]; }
     else if (a === 'back') { st.view = st.from || 'list'; st.cid = null; st.error = ''; }
     else { st.view = a; st.error = ''; }
     draw(); if (a !== 'canceledit') window.scrollTo(0, 0);
@@ -279,6 +357,7 @@
   window.CRM = {
     STATUS: STATUS,
     info: function () { return { state: st.state, data: st.data, error: st.error }; },
+    dirty: isDirty,
     ensure: function () { if (st.state === 'idle') load(); },
     show: function (id) { if (st.busy || !st.data || !find(st.data, id)) return; st.from = 'list'; open(id); },
     filter: function (land, status) { if (st.busy) return; st.view = 'list'; st.cid = null; st.q = ''; st.land = land; st.status = status; },

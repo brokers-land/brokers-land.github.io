@@ -11,7 +11,7 @@
   var app = document.getElementById('app');
   var token = '';
   var STATE = null, S = null, dataSha = null;
-  var ui = { tab: window.DASH && window.CRM ? 'home' : 'lands', q: '', edit: false, draft: null, busy: false, error: '' };
+  var ui = { tab: window.DASH && window.CRM ? 'home' : 'lands', q: '', edit: false, key: '', drafts: {}, site: null, pending: null, saving: '', busy: false, error: '' };
 
   // ---------- GitHub API ----------
   function gh(method, path, body) {
@@ -35,41 +35,80 @@
 
   function loadData() {
     return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + encodeURIComponent(CFG.branch)).then(function (f) {
-      dataSha = f.sha;
-      STATE = JSON.parse(b64ToText(f.content));
-      S = STATE.settings;
+      var data = JSON.parse(b64ToText(f.content));
+      dataSha = f.sha; STATE = data; S = data.settings;
+      // การบันทึกครั้งก่อนที่ไม่รู้ผล (เน็ตหลุด): ถ้าเข้าไปแล้วให้ปิดร่างนั้น จะได้ไม่บันทึกซ้ำ
+      var p = ui.pending; ui.pending = null;
+      if (p && p.rev === STATE.rev) { capture(); if (p.done) p.done(); B.toast('ข้อมูลที่บันทึกก่อนหน้านี้เข้าเรียบร้อยแล้ว'); }
+      rebaseAll();
     });
   }
 
   // บันทึกทุกอย่างใน 1 commit: site.json + รูปใหม่ + ลบรูปที่ไม่ใช้แล้ว
   function commit(next, newImages, removedPaths, message) {
-    var head, baseTree;
-    var branch = encodeURIComponent(CFG.branch);
-    return gh('GET', repoPath + '/git/ref/heads/' + branch).then(function (r) {
+    var head, baseTree, newSha, known = dataSha; // จำเลขชุดข้อมูลตอนเริ่ม ใช้ตรวจว่ามีใครแก้ไปก่อนหรือไม่
+    var ref = 'heads/' + encodeURIComponent(CFG.branch);
+    function blob(content, encoding) { return gh('POST', repoPath + '/git/blobs', { content: content, encoding: encoding }).then(function (b) { return b.sha; }); }
+    return gh('GET', repoPath + '/git/ref/' + ref).then(function (r) {
       head = r.object.sha;
       return gh('GET', repoPath + '/git/commits/' + head);
     }).then(function (c) {
       baseTree = c.tree.sha;
-      // ตรวจว่าไม่มีใครแก้ข้อมูลไปก่อนหน้า
       return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + head);
     }).then(function (f) {
-      if (f.sha !== dataSha) { var e = new Error('conflict'); e.conflict = true; throw e; }
-      return Promise.all(newImages.map(function (img) {
-        return gh('POST', repoPath + '/git/blobs', { content: img.data.split(',')[1], encoding: 'base64' }).then(function (b) {
-          return { path: DIR + img.path, mode: '100644', type: 'blob', sha: b.sha };
-        });
-      }));
-    }).then(function (entries) {
-      entries.push({ path: DATA_PATH, mode: '100644', type: 'blob', content: JSON.stringify(next, null, 1) + '\n' });
+      if (f.sha !== known) { var e = new Error('conflict'); e.conflict = true; throw e; }
+      return Promise.all([blob(JSON.stringify(next, null, 1) + '\n', 'utf-8')].concat(newImages.map(function (img) { return blob(img.data.split(',')[1], 'base64'); })));
+    }).then(function (shas) {
+      newSha = shas[0];
+      var entries = shas.map(function (sha, i) { return { path: i ? DIR + newImages[i - 1].path : DATA_PATH, mode: '100644', type: 'blob', sha: sha }; });
       removedPaths.forEach(function (p) { entries.push({ path: DIR + p, mode: '100644', type: 'blob', sha: null }); });
       return gh('POST', repoPath + '/git/trees', { base_tree: baseTree, tree: entries });
     }).then(function (tree) {
       return gh('POST', repoPath + '/git/commits', { message: message, tree: tree.sha, parents: [head] });
     }).then(function (c) {
-      return gh('PATCH', repoPath + '/git/refs/heads/' + branch, { sha: c.sha, force: false });
-    }).then(function () {
-      return loadData();
+      return gh('PATCH', repoPath + '/git/refs/' + ref, { sha: c.sha, force: false }).catch(function (err) {
+        if (err.status && err.status < 500) throw err;
+        // คำตอบหายกลางทาง: ถาม GitHub ว่าบันทึกเข้าไปแล้วหรือยัง
+        return gh('GET', repoPath + '/git/ref/' + ref).then(function (r) { return r.object.sha; }, function () { err.unsure = true; throw err; })
+          .then(function (sha) { if (sha !== c.sha) throw err; });
+      });
+    }).then(function () { dataSha = newSha; STATE = next; S = next.settings; });
+  }
+
+  // ---------- ร่างที่ยังไม่บันทึก ----------
+  // แต่ละร่างเก็บ { d: ค่าที่พิมพ์, base: ค่าตอนเปิด, wait: จำนวนชุดรูปที่กำลังย่อ } ไว้จนกว่าจะบันทึกหรือกดยกเลิก
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function norm(v) { return v == null || (Array.isArray(v) && !v.length) ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v).replace(/\r\n/g, '\n').trim(); }
+  function same(a, b) { return norm(a) === norm(b); }
+  function holder(o) { return { d: clone(o), base: clone(o), wait: 0 }; }
+  function dirty(h) { return !!h && (h.wait > 0 || Object.keys(h.d).some(function (k) { return !same(h.d[k], h.base[k]); })); }
+  function anyDirty() {
+    capture();
+    return dirty(ui.site) || Object.keys(ui.drafts).some(function (k) { return dirty(ui.drafts[k]); }) || !!(window.CRM && window.CRM.dirty());
+  }
+  function capture() {
+    var f = document.getElementById('landform'), h = f && ui.drafts[f.dataset.key];
+    if (h) readDraft(h.d);
+    if (ui.site) readSite(ui.site.d);
+  }
+  // ข้อมูลบน GitHub เปลี่ยน: ช่องที่ไม่ได้แก้ใช้ค่าใหม่ ช่องที่แก้ไว้คงค่าที่พิมพ์ คืน true ถ้าช่องเดียวกันถูกแก้ทั้งสองฝั่ง
+  function rebase(h, latest) {
+    var clash = false;
+    Object.keys(latest).forEach(function (k) {
+      if (same(h.d[k], h.base[k])) h.d[k] = clone(latest[k]);
+      else if (!same(latest[k], h.base[k]) && !same(latest[k], h.d[k])) clash = true;
     });
+    Object.keys(h.d).forEach(function (k) { if (!(k in latest) && same(h.d[k], h.base[k])) delete h.d[k]; });
+    h.base = clone(latest);
+    return clash;
+  }
+  function rebaseAll() {
+    capture();
+    var hit = [];
+    Object.keys(ui.drafts).forEach(function (k) { var l = k !== 'new' && findLand(Number(k)); if (l && rebase(ui.drafts[k], l)) hit.push('ประกาศ ' + B.code(l)); });
+    if (ui.site && rebase(ui.site, S)) hit.push('ตั้งค่าเว็บไซต์');
+    ui.fresh = true; // หน้าจอยังเป็นค่าเก่า ห้ามอ่านกลับมาทับร่าง
+    if (hit.length) ui.error = hit.join(', ') + ' ถูกแก้จากที่อื่นในช่องเดียวกับที่คุณแก้ค้างไว้ ตรวจให้แน่ใจก่อนบันทึก เพราะค่าที่คุณพิมพ์จะทับของเดิม';
   }
 
   function imagePaths(state) {
@@ -100,7 +139,9 @@
     })();
   }
 
-  function save(next, msg, commitMsg) {
+  // key = ฟอร์มที่กำลังบันทึก (ล็อกไว้ระหว่างบันทึก), done = ทำเมื่อบันทึกสำเร็จ
+  function save(next, msg, commitMsg, key, done) {
+    if (ui.busy) return;
     next.rev = Date.now();
     // รูปใหม่ (ยังเป็น data URL) → แปลงเป็นไฟล์ใน uploads/
     var newImages = [];
@@ -112,15 +153,20 @@
     });
     var before = imagePaths(STATE), after = imagePaths(next);
     var removed = Object.keys(before).filter(function (p) { return !after[p] && /^uploads\/[\w.-]+$/.test(p); });
-    ui.busy = true; ui.error = ''; render();
+    ui.busy = true; ui.saving = key || ''; ui.error = ''; render();
     return commit(next, newImages, removed, commitMsg || msg).then(function () {
-      ui.busy = false; ui.edit = false; ui.draft = null; render(); window.scrollTo(0, 0);
+      var wasEdit = ui.edit;
+      ui.busy = false; ui.saving = ''; ui.pending = null;
+      capture(); if (done) done(); rebaseAll(); render();
+      if (wasEdit && !ui.edit) window.scrollTo(0, 0);
       B.toast(msg);
       watchLive(next.rev);
     }, function (err) {
-      ui.busy = false;
-      if (err.conflict) ui.error = 'มีการแก้ไขข้อมูลจากที่อื่นก่อนหน้านี้ กด "โหลดข้อมูลล่าสุด" แล้วแก้ไขอีกครั้ง';
-      else if (err.status === 401) { logout(); ui.error = 'Token หมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่'; }
+      ui.busy = false; ui.saving = '';
+      if (err.unsure) ui.pending = { rev: next.rev, done: done };
+      if (err.conflict) ui.error = 'มีการแก้ไขข้อมูลจากที่อื่นก่อนหน้านี้ กด "โหลดข้อมูลล่าสุด" แล้วบันทึกอีกครั้ง (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)';
+      else if (err.unsure) ui.error = 'เน็ตหลุดระหว่างบันทึก ยังไม่แน่ใจว่าเข้าหรือยัง กด "โหลดข้อมูลล่าสุด" เพื่อตรวจ (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)';
+      else if (err.status === 401) { logout(true); ui.loginError = 'Token หมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่ (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)'; }
       else if (err.status === 403 || err.status === 404) ui.error = 'Token นี้ไม่มีสิทธิ์เขียนลง repository ' + CFG.owner + '/' + CFG.repo + ' (ต้องเปิดสิทธิ์ Contents: Read and write)';
       else if (err.status === 422) ui.error = 'บันทึกไม่สำเร็จเพราะ branch ถูกแก้ไขพร้อมกัน ลองกดบันทึกอีกครั้ง';
       else ui.error = 'บันทึกไม่สำเร็จ: ' + err.message;
@@ -130,8 +176,12 @@
 
   // ---------- login ----------
   function getToken() { try { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
-  function setToken(t, remember) { try { sessionStorage.setItem(TOKEN_KEY, t); if (remember) localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
-  function logout() { if (window.CRM) window.CRM.reset(); token = ''; try { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  function setToken(t, remember) { try { sessionStorage.setItem(TOKEN_KEY, t); if (remember) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+  // keep = Token ใช้ไม่ได้แล้ว แต่เก็บร่างที่พิมพ์ค้างไว้ให้ทำต่อหลังเข้าสู่ระบบใหม่
+  function logout(keep) {
+    if (window.CRM) window.CRM.reset(keep);
+    if (!keep) { ui.drafts = {}; ui.site = null; ui.pending = null; ui.edit = false; }
+    token = ''; try { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
   // ---------- หน้าเข้าสู่ระบบ ----------
   var ICON = {
@@ -277,7 +327,10 @@
       bootProgress(90);
       ui.busy = false; ui.loginDraft = ''; render(); bootHide(false); return true;
     }, function (err) {
-      ui.busy = false; logout();
+      ui.busy = false;
+      // ลบ Token ที่จำไว้เฉพาะเมื่อ GitHub บอกว่าใช้ไม่ได้จริง ถ้าแค่เน็ตมีปัญหาให้กดเข้าใหม่ได้เลย
+      if (err.status === 401) logout(true);
+      else { token = ''; ui.loginDraft = t; if (!manual) { try { ui.loginRemember = !!localStorage.getItem(TOKEN_KEY); } catch (e) {} } }
       ui.loginError = err.status === 401 ? 'Token ไม่ถูกต้องหรือหมดอายุ ลองคัดลอกใหม่ให้ครบ หรือสร้าง Token ใหม่'
         : (err.status === 403 || err.status === 404) ? 'Token นี้ยังไม่มีสิทธิ์แก้ไข ' + CFG.owner + '/' + CFG.repo + ' ตรวจว่าเลือก Resource owner เป็น ' + CFG.owner + ' และเปิด Contents: Read and write แล้ว'
         : 'เชื่อมต่อ GitHub ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง';
@@ -305,6 +358,16 @@
   }
 
   function render() {
+    if (!ui.fresh) capture();
+    ui.fresh = false;
+    var act = document.activeElement, fid = act && app.contains(act) && /^(INPUT|TEXTAREA)$/.test(act.tagName) ? act.id : '', from = null, to = null;
+    if (fid) { try { from = act.selectionStart; to = act.selectionEnd; } catch (e) {} }
+    draw();
+    // วาดใหม่ระหว่างที่กำลังพิมพ์: คืนเคอร์เซอร์ไปที่ช่องเดิม
+    var el = fid && document.getElementById(fid);
+    if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (from != null) { try { el.setSelectionRange(from, to); } catch (e) {} } }
+  }
+  function draw() {
     if (token && ui.busy && !STATE && !boot) { app.innerHTML = page('<section class="wrap" style="padding-top:20px">' + B.skTable(5) + '</section>'); return; }
     if (!token || !STATE || ui.loginBusy) { document.body.classList.add('is-auth'); app.innerHTML = loginPage(ui.loginError); drawAuthContours(); return; }
     document.body.classList.remove('is-auth');
@@ -314,7 +377,7 @@
     app.innerHTML = '<div class="shell"><aside class="rail"><a class="rail-logo" href="admin.html" aria-label="' + esc(S.siteName) + '">' + B.logo() + '</a><nav aria-label="เมนูหลัก">' +
       tabs.map(function (t) { return '<button data-tab="' + t[0] + '" aria-pressed="' + (t === cur) + '">' + svgIcon(t[2]) + '<span>' + t[1] + '</span></button>'; }).join('') + '</nav></aside>' +
       '<div class="shell-main"><header class="shell-top"><h1>' + cur[1] + '</h1>' +
-      '<button class="btn ghost sm" data-reload aria-label="โหลดข้อมูลล่าสุด" data-tip="ดึงข้อมูลล่าสุดจาก GitHub (ถ้ามีคนแก้จากเครื่องอื่น)">' + svgIcon('reload') + '<span>โหลดข้อมูลล่าสุด</span></button>' +
+      '<button class="btn ghost sm" data-reload' + (ui.busy || ui.loading ? ' disabled' : '') + ' aria-label="โหลดข้อมูลล่าสุด" data-tip="ดึงข้อมูลล่าสุดจาก GitHub (ถ้ามีคนแก้จากเครื่องอื่น)">' + svgIcon('reload') + '<span>โหลดข้อมูลล่าสุด</span></button>' +
       '<a class="btn ghost sm" href="./" target="_blank" rel="noopener" aria-label="ดูหน้าเว็บ">' + svgIcon('out') + '<span>ดูหน้าเว็บ</span></a>' +
       '<button class="btn ghost sm" data-logout aria-label="ออกจากระบบ">' + svgIcon('exit') + '<span>ออกจากระบบ</span></button></header><main class="shell-body">' +
       '<div id="live" class="note' + (lv.state === 'err' ? ' err' : '') + '"' + (lv.text ? '' : ' hidden') + '>' + esc(lv.text || '') + '</div>' +
@@ -351,7 +414,7 @@
   function landTable() {
     var dis = ui.busy ? ' disabled' : '';
     var rows = STATE.lands.slice().sort(function (a, b) { return b.id - a.id; }).map(function (l) {
-      return '<tr data-land="' + l.id + '"><td>' + B.cover(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + '</small></td>' +
+      return '<tr data-land="' + l.id + '"><td>' + B.cover(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + (dirty(ui.drafts[l.id]) ? ' · <b>มีร่างที่ยังไม่บันทึก</b>' : '') + '</small></td>' +
         '<td>' + esc([l.district, l.province].filter(Boolean).join(', ') || '-') + '</td><td class="num"><span class="has-tip" data-tip="' + esc(B.areaTip(l)) + '">' + esc(B.deedNotation(l)) + '</span></td><td>' + B.priceShort(l.price) + '</td>' +
         '<td><select data-status="' + l.id + '" aria-label="สถานะ" data-tip="เปลี่ยนสถานะแล้วบันทึกทันที"' + dis + '>' + statusOpts(l.status) + '</select>' +
         (l.status === 'sold' && l.soldDate ? '<small class="muted" style="display:block;margin-top:4px">ขายเมื่อ ' + esc(B.fmtDate(l.soldDate)) + '</small>' : '') + '</td>' +
@@ -359,7 +422,7 @@
     }).join('');
     return (ui.busy ? '<div class="note">กำลังบันทึกลง GitHub…</div>' : '') +
       '<div class="listbar"><input id="land-q" type="search" autocomplete="off" placeholder="ค้นหา ชื่อ รหัส จังหวัด อำเภอ หรือสถานะ" aria-label="ค้นหาประกาศ" value="' + esc(ui.q) + '">' +
-      '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน</button></div>' +
+      '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน' + (dirty(ui.drafts['new']) ? ' (มีร่างค้าง)' : '') + '</button></div>' +
       '<div class="tablewrap"><table class="list"><thead><tr><th></th><th>ประกาศ</th><th>ที่ตั้ง</th><th>ไร่-งาน-ตร.ว.</th><th>ราคา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">ยังไม่มีประกาศ กด "เพิ่มประกาศที่ดิน" เพื่อเริ่ม</td></tr>') + '<tr id="land-none" hidden><td colspan="7" class="muted" style="text-align:center;padding:32px">ไม่พบประกาศที่ตรงกับคำค้นหา</td></tr></tbody></table></div>' +
       '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub และหน้าเว็บจะอัปเดตภายใน 1–2 นาที</p>';
@@ -369,14 +432,15 @@
   function field(id, label, v, extra) { return '<label for="' + id + '"><span class="lbl">' + label + '</span><input id="' + id + '" value="' + esc(v == null ? '' : v) + '" ' + (extra || '') + '></label>'; }
   function sel(id, label, list, cur) { return '<label for="' + id + '"><span class="lbl">' + label + '</span><select id="' + id + '">' + opts(list, cur, '- เลือก -') + '</select></label>'; }
 
+  function backNote(h, button) { return ui.back && !ui.busy && dirty(h) ? '<div class="note">มีสิ่งที่แก้ไว้แต่ยังไม่บันทึก ระบบเก็บไว้ให้แล้ว' + button + '</div>' : ''; }
   function landForm() {
-    var d = ui.draft;
+    var h = ui.drafts[ui.key], d = h.d;
     var imgs = d.images.map(function (img, i) {
       return '<figure><img src="' + esc(B.imgSrc(img)) + '" alt="">' + (i === 0 ? '<span class="cover">รูปปก</span>' : '') + '<figcaption>' +
         (i ? '<button type="button" class="btn ghost sm" data-cover="' + i + '" data-tip="ใช้รูปนี้เป็นรูปแรกบนการ์ดประกาศ">ตั้งเป็นปก</button>' : '') + '<button type="button" class="btn danger sm" data-rmimg="' + i + '">ลบ</button></figcaption></figure>';
     }).join('');
     var mapPreview = B.hasCoords(d) ? '<iframe class="map" loading="lazy" title="ตัวอย่างแผนที่" src="https://maps.google.com/maps?q=' + n(d.lat).toFixed(6) + ',' + n(d.lng).toFixed(6) + '&z=15&output=embed"></iframe>' : '';
-    return '<form class="formgrid" id="landform"><div class="form">' +
+    return backNote(h, ' ถ้าจะทิ้งให้กด "ยกเลิก"') + '<form class="formgrid" id="landform" data-key="' + ui.key + '"' + (ui.saving === String(ui.key) ? ' inert' : '') + '><div class="form">' +
       '<div class="panel form"><h2>' + (d.id ? 'แก้ไขประกาศ <span class="num muted">' + B.code(d) + '</span>' : 'เพิ่มประกาศที่ดิน') + '</h2>' +
       field('l-title', 'ชื่อประกาศ *', d.title, 'required maxlength="200" placeholder="เช่น ที่ดินเปล่าติดถนนใหญ่ ใกล้ตัวเมือง"') +
       '<div class="cols two">' + sel('l-type', 'ประเภทที่ดิน', B.TYPES, d.type) + sel('l-deed', 'เอกสารสิทธิ์', B.DEEDS, d.deed) + '</div></div>' +
@@ -389,7 +453,7 @@
       '<div class="panel form"><h2>ที่ตั้ง</h2><div class="cols">' +
       field('l-province', 'จังหวัด', d.province) + field('l-district', 'อำเภอ/เขต', d.district) + field('l-subdistrict', 'ตำบล/แขวง', d.subdistrict) + '</div>' +
       field('l-address', 'ถนน / ซอย / จุดสังเกต', d.address) +
-      '<label for="l-gmaps"><span class="lbl">พิกัดจาก Google Maps' + B.info('ใน Google Maps กดค้างที่ตำแหน่งที่ดิน แล้วคัดลอกตัวเลขพิกัดหรือแชร์ลิงก์มาวาง') + '</span><span class="hint">วางลิงก์ Google Maps หรือพิกัดแบบ 13.7563, 100.5018 แล้วระบบจะแยกละติจูด/ลองจิจูดให้</span><input id="l-gmaps" placeholder="วางลิงก์หรือพิกัดที่นี่"></label>' +
+      '<label for="l-gmaps"><span class="lbl">พิกัดจาก Google Maps' + B.info('ใน Google Maps กดค้างที่ตำแหน่งที่ดินจนมีหมุดขึ้น แล้วคัดลอกตัวเลขพิกัดมาวาง ลิงก์แชร์แบบสั้นจากมือถือใช้ไม่ได้เพราะไม่มีพิกัดอยู่ในลิงก์') + '</span><span class="hint">วางพิกัดแบบ 13.7563, 100.5018 หรือลิงก์แบบเต็มจากช่องที่อยู่ของเบราว์เซอร์</span><input id="l-gmaps" placeholder="วางพิกัดหรือลิงก์ที่นี่"></label><div id="gmaps-msg" class="hint" role="status"></div>' +
       '<div class="cols two">' + field('l-lat', 'ละติจูด', d.lat, 'type="number" step="any"') + field('l-lng', 'ลองจิจูด', d.lng, 'type="number" step="any"') + '</div>' +
       '<div id="mappreview">' + mapPreview + '</div></div>' +
       '<div class="panel form"><h2>รายละเอียดเพิ่มเติม</h2>' +
@@ -397,38 +461,46 @@
       field('l-utilities', 'สาธารณูปโภค', d.utilities, 'placeholder="เช่น ไฟฟ้า, ประปา"') +
       '<label for="l-desc">คำอธิบาย<textarea id="l-desc" rows="6">' + esc(d.desc) + '</textarea></label></div>' +
       '<div class="panel form"><h2>รูปภาพ</h2><label for="l-files">เพิ่มรูป<span class="hint">ระบบย่อรูปให้อัตโนมัติ รูปแรกคือรูปปก</span><input id="l-files" type="file" accept="image/*" multiple></label>' +
-      (imgs ? '<div class="imgs">' + imgs + '</div>' : '<p class="muted" style="margin:0">ยังไม่มีรูป หน้าเว็บจะแสดงผังแปลงแทน</p>') + '</div>' +
+      (imgs ? '<div class="imgs">' + imgs + '</div>' : '<p class="muted" style="margin:0">ยังไม่มีรูป หน้าเว็บจะแสดงภาพ "ยังไม่มีรูป" แทน</p>') + '</div>' +
       '</div><div><div class="panel form contact"><h2>การเผยแพร่</h2>' +
       '<label for="l-status">สถานะ<select id="l-status">' + statusOpts(d.status) + '</select></label>' +
       '<label for="l-listed"><span class="lbl">วันที่ลงประกาศ</span><input type="hidden" id="l-listed" value="' + esc(d.listed || d.updated || '') + '" data-datepicker data-label="วันที่ลงประกาศ"></label>' +
       '<label for="l-soldDate" id="sold-wrap"' + (d.status === 'sold' ? '' : ' hidden') + '><span class="lbl">วันที่ขายได้' + B.info('ใส่อัตโนมัติเป็นวันนี้เมื่อเปลี่ยนสถานะเป็นขายแล้ว แก้ได้') + '</span><input type="hidden" id="l-soldDate" value="' + esc(d.soldDate || '') + '" data-datepicker data-clearable data-label="วันที่ขายได้" data-placeholder="ยังไม่ระบุ"></label>' +
       '<label class="check"><input type="checkbox" id="l-published"' + (d.published ? ' checked' : '') + '> แสดงบนหน้าเว็บ' + B.info('เอาติ๊กออกเพื่อซ่อนประกาศจากลูกค้า แต่ยังเก็บไว้ในหน้านี้') + '</label>' +
       '<label class="check"><input type="checkbox" id="l-featured"' + (d.featured ? ' checked' : '') + '> ประกาศแนะนำ' + B.info('ขึ้นก่อนประกาศอื่นและมีป้าย แนะนำ บนการ์ด') + '</label>' +
-      '<button class="btn" type="submit"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : 'บันทึกและเผยแพร่') + '</button>' +
+      '<button class="btn" type="submit"' + (ui.busy || h.wait ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : h.wait ? 'กำลังเตรียมรูป…' : 'บันทึกและเผยแพร่') + '</button>' +
       '<button class="btn ghost" type="button" data-cancel' + (ui.busy ? ' disabled' : '') + '>ยกเลิก</button></div></div></form>';
   }
 
   function siteForm() {
-    return '<form class="formgrid" id="siteform"><div class="form">' +
+    if (!ui.site) ui.site = holder(S);
+    var d = ui.site.d;
+    return backNote(ui.site, ' <button type="button" class="btn ghost sm" data-discard-site>ทิ้งที่แก้ไว้</button>') + '<form class="formgrid" id="siteform"' + (ui.saving === 'site' ? ' inert' : '') + '><div class="form">' +
       '<div class="panel form"><h2>ข้อมูลเว็บไซต์</h2>' +
-      field('s-siteName', 'ชื่อเว็บไซต์ / ชื่อบริษัท', S.siteName, 'required maxlength="80"') + field('s-tagline', 'สโลแกน', S.tagline, 'maxlength="120"') +
-      field('s-heroTitle', 'หัวข้อใหญ่หน้าแรก', S.heroTitle, 'maxlength="120"') +
-      '<label for="s-heroSub">ข้อความใต้หัวข้อ<textarea id="s-heroSub" rows="3">' + esc(S.heroSub) + '</textarea></label>' +
-      '<label for="s-about">เกี่ยวกับเรา (ท้ายเว็บ)<textarea id="s-about" rows="3">' + esc(S.about) + '</textarea></label></div>' +
+      field('s-siteName', 'ชื่อเว็บไซต์ / ชื่อบริษัท', d.siteName, 'required maxlength="80"') + field('s-tagline', 'สโลแกน', d.tagline, 'maxlength="120"') +
+      field('s-heroTitle', 'หัวข้อใหญ่หน้าแรก', d.heroTitle, 'maxlength="120"') +
+      '<label for="s-heroSub">ข้อความใต้หัวข้อ<textarea id="s-heroSub" rows="3">' + esc(d.heroSub) + '</textarea></label>' +
+      '<label for="s-about">เกี่ยวกับเรา (ท้ายเว็บ)<textarea id="s-about" rows="3">' + esc(d.about) + '</textarea></label></div>' +
       '<div class="panel form"><h2>ช่องทางติดต่อ</h2><div class="cols two">' +
-      field('s-phone', 'เบอร์โทร', S.phone) + field('s-line', 'LINE ID', S.line, 'placeholder="@yourline"') +
-      field('s-email', 'อีเมล', S.email, 'type="email"') + field('s-facebook', 'ลิงก์ Facebook', S.facebook, 'type="url" placeholder="https://facebook.com/..."') + '</div>' +
-      field('s-formUrl', 'ลิงก์ฟอร์มสอบถาม (ถ้ามี เช่น Google Form)' + B.info('ลูกค้ากดปุ่ม กรอกฟอร์มสอบถาม แล้วคำตอบจะไปอยู่ใน Google Sheets ของคุณแบบส่วนตัว') + '', S.formUrl, 'type="url" placeholder="https://forms.gle/..."') +
-      field('s-address', 'ที่อยู่สำนักงาน', S.address) + '</div></div>' +
+      field('s-phone', 'เบอร์โทร', d.phone) + field('s-line', 'LINE ID', d.line, 'placeholder="@yourline"') +
+      field('s-email', 'อีเมล', d.email, 'type="email"') + field('s-facebook', 'ลิงก์ Facebook', d.facebook, 'type="url" placeholder="https://facebook.com/..."') + '</div>' +
+      field('s-formUrl', 'ลิงก์ฟอร์มสอบถาม (ถ้ามี เช่น Google Form)' + B.info('ลูกค้ากดปุ่ม กรอกฟอร์มสอบถาม แล้วคำตอบจะไปอยู่ใน Google Sheets ของคุณแบบส่วนตัว') + '', d.formUrl, 'type="url" placeholder="https://forms.gle/..."') +
+      field('s-address', 'ที่อยู่สำนักงาน', d.address) + '</div></div>' +
       '<div><div class="panel form contact"><h2>การแสดงผล</h2>' +
-      '<label class="check"><input type="checkbox" id="s-showPrice"' + (S.showPrice !== false ? ' checked' : '') + '> แสดงราคาบนหน้าเว็บ</label>' +
+      '<label class="check"><input type="checkbox" id="s-showPrice"' + (d.showPrice !== false ? ' checked' : '') + '> แสดงราคาบนหน้าเว็บ</label>' +
       '<span class="hint muted" style="font-size:.85rem">ถ้าไม่เลือก ทุกประกาศจะแสดง "สอบถามราคา"</span>' +
       '<button class="btn" type="submit"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า') + '</button></div></div></form>';
   }
 
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
-  function readDraft() {
-    var d = ui.draft; if (!d || !document.getElementById('l-title')) return;
+  function readSite(s) {
+    if (!document.getElementById('siteform')) return;
+    ['siteName', 'tagline', 'heroTitle', 'phone', 'line', 'email', 'facebook', 'formUrl', 'address'].forEach(function (k) { s[k] = val('s-' + k).slice(0, 300); });
+    s.heroSub = val('s-heroSub').slice(0, 600); s.about = val('s-about').slice(0, 1500);
+    s.showPrice = document.getElementById('s-showPrice').checked;
+  }
+  function readDraft(d) {
+    if (!document.getElementById('l-title')) return;
     d.title = val('l-title').slice(0, 200); d.type = val('l-type'); d.deed = val('l-deed');
     d.rai = Math.max(0, Math.floor(n(val('l-rai')))); d.ngan = Math.min(3, Math.max(0, Math.floor(n(val('l-ngan'))))); d.wa = Math.min(99.99, Math.max(0, n(val('l-wa'))));
     d.price = Math.max(0, n(val('l-price')));
@@ -466,6 +538,17 @@
     });
   }
   function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  // อ่านพิกัดจากข้อความที่วาง: ตำแหน่งหมุดก่อน แล้วค่อยใช้กลางจอ (@) เป็นทางสุดท้าย
+  function parseMap(text) {
+    var v = text; try { v = decodeURIComponent(text); } catch (e) {}
+    var N = '(-?\\d{1,3}\\.\\d+)', isUrl = /^\s*https?:|google\.|goo\.gl/i.test(v);
+    var pin = new RegExp('!3d' + N + '!4d' + N).exec(v) || new RegExp('[?&](?:q|query|ll|destination)=(?:loc:)?' + N + ',[\\s+]*' + N).exec(v) ||
+      new RegExp('/(?:place|search|dir/[^/]*)/' + N + ',[\\s+]*' + N).exec(v) || (!isUrl && new RegExp(N + '\\s*,\\s*' + N).exec(v));
+    var m = pin || new RegExp('@' + N + ',' + N).exec(v);
+    if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) return { lat: m[1], lng: m[2], msg: pin ? '✓ ได้พิกัดแล้ว ตรวจหมุดในแผนที่ด้านล่างอีกครั้ง' : 'ลิงก์นี้ไม่มีตำแหน่งหมุด ระบบใช้จุดกลางจอแทน ตรวจแผนที่ด้านล่างก่อนบันทึก' };
+    if (/goo\.gl/i.test(v)) return { msg: 'ลิงก์แชร์แบบสั้นไม่มีพิกัดอยู่ข้างใน ให้กดค้างที่หมุดใน Google Maps แล้วคัดลอกตัวเลขพิกัดมาวาง หรือเปิดลิงก์นี้ในคอมแล้วคัดลอกที่อยู่เว็บแบบเต็ม' };
+    return { msg: isUrl ? 'ไม่พบพิกัดในลิงก์นี้ ให้กดค้างที่หมุดใน Google Maps แล้วคัดลอกตัวเลขพิกัดมาวาง' : '' };
+  }
   function cloneState() { return JSON.parse(JSON.stringify(STATE)); }
   function findLand(id) { for (var i = 0; i < STATE.lands.length; i++) if (STATE.lands[i].id === id) return STATE.lands[i]; return null; }
 
@@ -481,24 +564,34 @@
       if (!/^(github_pat_|ghp_|gho_|ghu_)[A-Za-z0-9_]{20,}$/.test(t)) { ui.loginError = 'รูปแบบ Token ไม่ถูกต้อง Token ของ GitHub ขึ้นต้นด้วย github_pat_ ลองคัดลอกใหม่ให้ครบ'; render(); document.getElementById('tok').focus(); return; }
       tryLogin(t, true).then(function (ok) { if (ok) setToken(t, remember); });
     } else if (id === 'landform') {
-      readDraft(); var d = ui.draft;
+      capture();
+      var key = e.target.dataset.key, d = ui.drafts[key].d;
+      if (ui.busy || ui.drafts[key].wait) return;
       if (!d.title) { ui.error = 'กรุณากรอกชื่อประกาศ'; render(); return; }
-      var next = cloneState(), item = JSON.parse(JSON.stringify(d));
+      if (d.id && !findLand(d.id)) { ui.error = 'ประกาศนี้ถูกลบไปแล้วจากที่อื่น จึงบันทึกไม่ได้ ถ้ายังต้องการให้คัดลอกข้อความไปเพิ่มเป็นประกาศใหม่'; render(); return; }
+      var next = cloneState(), item = clone(d), snap = norm(d);
       item.updated = today(); delete item.sample;
       var isNew = !item.id;
       if (isNew) { item.id = next.nextId++; next.lands.push(item); }
       else next.lands = next.lands.map(function (x) { return x.id === item.id ? item : x; });
-      save(next, 'บันทึกประกาศแล้ว', (isNew ? 'Add listing ' : 'Update listing ') + B.code(item));
+      save(next, 'บันทึกประกาศแล้ว', (isNew ? 'Add listing ' : 'Update listing ') + B.code(item), key, function () {
+        var h = ui.drafts[key]; if (!h) return;
+        delete ui.drafts[key];
+        if (norm(h.d) === snap) { if (String(ui.key) === key) ui.edit = false; return; }
+        // แก้เพิ่มหลังกดบันทึก (กรณีเน็ตหลุด): เก็บไว้เป็นร่างของประกาศที่บันทึกแล้ว
+        h.d.id = item.id; h.base = clone(item);
+        h.d.images = h.d.images.map(function (i) { return i && i.path && item.images.indexOf(i.path) >= 0 ? i.path : i; });
+        ui.drafts[item.id] = h; if (String(ui.key) === key) ui.key = item.id;
+      });
     } else if (id === 'siteform') {
       var next2 = cloneState(), s = next2.settings;
-      ['siteName', 'tagline', 'heroTitle', 'phone', 'line', 'email', 'facebook', 'formUrl', 'address'].forEach(function (k) { s[k] = val('s-' + k).slice(0, 300); });
-      s.heroSub = document.getElementById('s-heroSub').value.trim().slice(0, 600);
-      s.about = document.getElementById('s-about').value.trim().slice(0, 1500);
-      s.showPrice = document.getElementById('s-showPrice').checked;
+      if (ui.busy) return;
+      capture(); Object.assign(s, clone(ui.site.d));
       if (!B.safeHttps(s.facebook)) s.facebook = '';
       if (!B.safeHttps(s.formUrl)) s.formUrl = '';
       if (!s.siteName) s.siteName = 'Brokers Land';
-      save(next2, 'บันทึกการตั้งค่าแล้ว', 'Update site settings');
+      var snap2 = norm(ui.site.d);
+      save(next2, 'บันทึกการตั้งค่าแล้ว', 'Update site settings', 'site', function () { if (ui.site && norm(ui.site.d) === snap2) ui.site = null; });
     }
   });
 
@@ -509,16 +602,21 @@
       next.lands.forEach(function (l) { if (l.id === lid) { l.status = t.value; l.updated = today(); l.soldDate = t.value === 'sold' ? (l.soldDate || today()) : ''; } });
       save(next, 'เปลี่ยนสถานะแล้ว', 'Set ' + B.code({ id: lid }) + ' status to ' + t.value);
     } else if (t.id === 'l-files' && t.files && t.files.length) {
-      readDraft();
+      // ผูกรูปกับร่างที่เลือกรูปไว้ แม้จะสลับไปหน้าอื่นระหว่างย่อรูป
+      var h = ui.drafts[ui.key], bad = 0;
       var files = Array.prototype.slice.call(t.files).filter(function (f) { return /^image\//.test(f.type); });
-      Promise.all(files.map(shrink)).then(function (list) { ui.draft.images = ui.draft.images.concat(list); render(); },
-        function () { ui.error = 'มีรูปที่อ่านไม่ได้ ลองใช้ไฟล์ JPG หรือ PNG'; render(); });
+      h.wait++; ui.error = ''; render();
+      Promise.all(files.map(function (f) { return shrink(f).catch(function () { bad++; return null; }); })).then(function (list) {
+        capture(); h.wait--; h.d.images = h.d.images.concat(list.filter(Boolean));
+        if (bad) ui.error = 'มีรูปที่อ่านไม่ได้ ' + bad + ' รูป ลองใช้ไฟล์ JPG หรือ PNG';
+        render();
+      });
     } else if (t.id === 'l-status') {
       var sw = document.getElementById('sold-wrap'), sd = document.getElementById('l-soldDate');
       if (sw) sw.hidden = t.value !== 'sold';
       if (t.value === 'sold' && sd && !sd.value) { sd.value = today(); window.UI.syncDate(sd); }
     } else if (t.id === 'l-lat' || t.id === 'l-lng') {
-      readDraft(); var mp = document.getElementById('mappreview'); if (mp) { var d = ui.draft; mp.innerHTML = B.hasCoords(d) ? '<iframe class="map" loading="lazy" title="ตัวอย่างแผนที่" src="https://maps.google.com/maps?q=' + n(d.lat).toFixed(6) + ',' + n(d.lng).toFixed(6) + '&z=15&output=embed"></iframe>' : ''; }
+      capture(); var mp = document.getElementById('mappreview'); if (mp) { var d = ui.drafts[ui.key].d; mp.innerHTML = B.hasCoords(d) ? '<iframe class="map" loading="lazy" title="ตัวอย่างแผนที่" src="https://maps.google.com/maps?q=' + n(d.lat).toFixed(6) + ',' + n(d.lng).toFixed(6) + '&z=15&output=embed"></iframe>' : ''; }
     }
   });
 
@@ -526,9 +624,10 @@
     if (e.target.id === 'land-q') { ui.q = e.target.value; filterLands(); return; }
     if (e.target.hasAttribute('data-calc')) updateCalc();
     if (e.target.id === 'l-gmaps') {
-      var v = e.target.value, m = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(v) || /[?&]q=(-?\d+\.\d+),\s*(-?\d+\.\d+)/.exec(v) || /(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.exec(v);
-      if (m) {
-        document.getElementById('l-lat').value = Number(m[1]).toFixed(6); document.getElementById('l-lng').value = Number(m[2]).toFixed(6);
+      var m = parseMap(e.target.value);
+      document.getElementById('gmaps-msg').textContent = m.msg;
+      if (m.lat) {
+        document.getElementById('l-lat').value = Number(m.lat).toFixed(6); document.getElementById('l-lng').value = Number(m.lng).toFixed(6);
         document.getElementById('l-lat').dispatchEvent(new Event('change', { bubbles: true }));
       }
     }
@@ -541,10 +640,12 @@
       inp.type = show ? 'text' : 'password';
       b.innerHTML = show ? ICON.eyeOff : ICON.eye; b.setAttribute('aria-label', show ? 'ซ่อน Token' : 'แสดง Token'); inp.focus(); return;
     }
-    if (b.hasAttribute('data-logout')) { logout(); STATE = null; ui.loginError = ''; render(); return; }
+    if (b.hasAttribute('data-logout')) {
+      if (!b.classList.contains('armed') && anyDirty()) { b.classList.add('armed'); B.toast('มีข้อมูลที่ยังไม่บันทึก กดออกจากระบบอีกครั้งถ้าจะทิ้ง'); setTimeout(function () { b.classList.remove('armed'); }, 4000); return; }
+      logout(); STATE = null; ui.loginError = ''; render(); return; }
     if (b.hasAttribute('data-reload') && ui.tab === 'crm') { window.CRM.reload(); return; }
     if (b.hasAttribute('data-reload') && ui.tab === 'home') window.CRM.reload();
-    if (b.hasAttribute('data-reload')) { ui.error = ''; ui.loading = true; ui.edit = false; render(); loadData().then(function () { ui.loading = false; render(); B.toast('โหลดข้อมูลล่าสุดแล้ว'); }, function (er) { ui.loading = false; ui.error = 'โหลดข้อมูลไม่สำเร็จ: ' + er.message; render(); }); return; }
+    if (b.hasAttribute('data-reload')) { ui.error = ''; ui.loading = true; ui.back = true; render(); loadData().then(function () { ui.loading = false; render(); B.toast('โหลดข้อมูลล่าสุดแล้ว'); }, function (er) { ui.loading = false; ui.error = 'โหลดข้อมูลไม่สำเร็จ: ' + er.message; render(); }); return; }
     if (b.dataset.dash) {
       var k = b.dataset.dash, did = b.dataset.id;
       if (k === 'cust') window.CRM.show(Number(did));
@@ -552,23 +653,33 @@
       if (k === 'status') window.CRM.filter('', did);
       ui.tab = k === 'tab' ? b.dataset.to : 'crm'; ui.edit = false; ui.error = ''; render(); window.scrollTo(0, 0); return;
     }
-    if (b.dataset.tab) { ui.tab = b.dataset.tab; ui.edit = false; ui.error = ''; render(); return; }
+    if (b.dataset.tab) {
+      // กลับมาแท็บเดิมจะเจอฟอร์มที่ทำค้างไว้ กดแท็บประกาศซ้ำเพื่อกลับไปตาราง
+      if (ui.tab === 'lands' && b.dataset.tab === 'lands') ui.edit = false;
+      ui.tab = b.dataset.tab; ui.back = true; ui.error = ''; render(); return;
+    }
+    if (b.hasAttribute('data-discard-site')) { ui.site = null; render(); return; }
     if (b.dataset.edit) {
-      ui.edit = true; ui.error = ''; ui.tab = 'lands';
+      var ek = b.dataset.edit, src = ek === 'new' ? blankLand() : findLand(Number(ek)); if (!src) return;
+      capture();
+      if (!dirty(ui.drafts[ek])) { ui.drafts[ek] = holder(src); ui.drafts[ek].d.images = ui.drafts[ek].d.images || []; }
+      ui.edit = true; ui.key = ek; ui.back = true; ui.error = ''; ui.tab = 'lands';
       if (b.dataset.edit === 'new') ui.q = ''; // ให้เห็นประกาศใหม่ในตารางหลังบันทึก
-      ui.draft = b.dataset.edit === 'new' ? blankLand() : JSON.parse(JSON.stringify(findLand(Number(b.dataset.edit))));
       render(); window.scrollTo(0, 0); return;
     }
-    if (b.hasAttribute('data-cancel')) { ui.edit = false; ui.draft = null; ui.error = ''; render(); return; }
+    if (b.hasAttribute('data-cancel')) { delete ui.drafts[ui.key]; ui.edit = false; ui.error = ''; render(); return; }
     if (b.dataset.del) {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'ยืนยันลบ'; setTimeout(function () { if (b.isConnected) { b.classList.remove('armed'); b.textContent = 'ลบ'; } }, 4000); return; }
       var id = Number(b.dataset.del), next = cloneState();
       next.lands = next.lands.filter(function (l) { return l.id !== id; });
-      save(next, 'ลบประกาศแล้ว', 'Delete listing ' + B.code({ id: id })); return;
+      save(next, 'ลบประกาศแล้ว', 'Delete listing ' + B.code({ id: id }), '', function () { delete ui.drafts[id]; if (String(ui.key) === String(id)) ui.edit = false; }); return;
     }
-    if (b.dataset.cover) { readDraft(); var im = ui.draft.images.splice(Number(b.dataset.cover), 1)[0]; ui.draft.images.unshift(im); render(); return; }
-    if (b.dataset.rmimg) { readDraft(); ui.draft.images.splice(Number(b.dataset.rmimg), 1); render(); return; }
+    if (b.dataset.cover) { var ci = ui.drafts[ui.key].d.images; ci.unshift(ci.splice(Number(b.dataset.cover), 1)[0]); render(); return; }
+    if (b.dataset.rmimg) { ui.drafts[ui.key].d.images.splice(Number(b.dataset.rmimg), 1); render(); return; }
   });
+
+  // เตือนก่อนปิดหรือรีเฟรชหน้า ถ้ายังมีสิ่งที่ไม่ได้บันทึก
+  window.addEventListener('beforeunload', function (e) { if (ui.busy || anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- start ----------
   if (window.CRM) window.CRM.init(app, { gh: gh, lands: function () { return STATE ? STATE.lands : []; }, changed: drawDash });

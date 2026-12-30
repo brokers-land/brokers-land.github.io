@@ -103,3 +103,5 @@ body:not(.is-auth) .crm-views .btn[aria-pressed="true"] { background: var(--shee
 .dash-track { display: block; height: 8px; border-radius: 4px; background: #eeeeee; overflow: hidden; } .dash-track i { display: block; height: 100%; background: var(--field); border-radius: 0 4px 4px 0; }
 @media (max-width: 1000px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) { .dash-tile { padding: 13px 15px; } .dash-tile b { font-size: 1.4rem; } }
+
+.formgrid[inert] { opacity: .6; }

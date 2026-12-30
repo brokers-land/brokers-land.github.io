@@ -78,12 +78,12 @@
       '<label>สถานะ <select id="f-status"><option value="">ทั้งหมด</option>' + Object.keys(B.STATUS).map(function (k) { return '<option data-dot="' + k + '" value="' + k + '"' + (ui.status === k ? ' selected' : '') + '>' + B.STATUS[k] + '</option>'; }).join('') + '</select></label>' +
       '<label>ราคา (ล้าน) <input id="f-minP" type="number" min="0" step="0.1" placeholder="ต่ำสุด" value="' + esc(ui.minP) + '"> – <input id="f-maxP" type="number" min="0" step="0.1" placeholder="สูงสุด" value="' + esc(ui.maxP) + '"></label>' +
       '<label>ขนาด (ไร่) <input id="f-minR" type="number" min="0" step="0.25" placeholder="ต่ำสุด" value="' + esc(ui.minR) + '"> – <input id="f-maxR" type="number" min="0" step="0.25" placeholder="สูงสุด" value="' + esc(ui.maxR) + '"></label>' +
-      (on ? '<button type="button" class="btn ghost sm" data-clear-filters>ล้างตัวกรอง</button>' : '') + '</div>' +
+      '<button type="button" class="btn ghost sm" data-clear-filters' + (on ? '' : ' hidden') + '>ล้างตัวกรอง</button></div>' +
       '<label class="f-sort"><span class="f-lbl">เรียง</span> <select id="f-sort" aria-label="เรียงลำดับ">' + [['new', 'แนะนำ/ล่าสุด'], ['p-asc', 'ราคาต่ำ → สูง'], ['p-desc', 'ราคาสูง → ต่ำ'], ['a-desc', 'ขนาดใหญ่ → เล็ก'], ['a-asc', 'ขนาดเล็ก → ใหญ่']].map(function (o) { return '<option value="' + o[0] + '"' + (ui.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<span class="count">พบ <span class="num">' + list.length + '</span> ประกาศ</span></div>';
-    var cards = list.length ? list.map(function (l) { return B.card(l, S); }).join('') : '<div class="empty">ไม่พบที่ดินตามเงื่อนไขที่ค้นหา</div>';
-    return bar + '<div class="grid">' + cards + '</div>';
+    return bar + '<div class="grid">' + cardsHtml(list) + '</div>';
   }
+  function cardsHtml(list) { return list.length ? list.map(function (l) { return B.card(l, S); }).join('') : '<div class="empty">ไม่พบที่ดินตามเงื่อนไขที่ค้นหา</div>'; }
 
   function contactRow(label, value) {
     return '<div class="row"><div><small>' + label + '</small><b>' + esc(value) + '</b></div><button class="btn ghost sm" data-copy="' + esc(value) + '" data-tip="คัดลอก' + esc(label) + 'ไปวางในแอปอื่น">คัดลอก</button></div>';
@@ -147,7 +147,22 @@
   }
 
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
-  function refreshResults() { var r = document.getElementById('results'); if (r) r.innerHTML = resultsHtml(); }
+  // วาดใหม่เฉพาะการ์ดและตัวเลข ไม่แตะช่องกรอง ช่องที่กำลังพิมพ์จึงไม่หลุด
+  // ถ้ากำลังกดเมาส์/นิ้วค้างอยู่ รอให้คลิกจบก่อน ไม่งั้นการ์ดที่กำลังกดจะถูกเปลี่ยนใต้เมาส์
+  var pressed = false, waiting = false;
+  function refreshResults() {
+    if (pressed) { waiting = true; return; }
+    var r = document.getElementById('results'); if (!r) return;
+    var list = filtered(), on = FILTERS.filter(function (k) { return ui[k]; }).length;
+    r.querySelector('.grid').innerHTML = cardsHtml(list);
+    r.querySelector('.count .num').textContent = list.length;
+    r.querySelector('[data-filters]').textContent = 'ตัวกรอง' + (on ? ' (' + on + ')' : '');
+    r.querySelector('[data-clear-filters]').hidden = !on;
+  }
+  function released() { setTimeout(function () { pressed = false; if (waiting) { waiting = false; refreshResults(); } }, 0); }
+  document.addEventListener('pointerdown', function () { pressed = true; }, true);
+  document.addEventListener('pointerup', released, true);
+  document.addEventListener('pointercancel', released, true);
 
   app.addEventListener('submit', function (e) {
     if (e.target.id !== 'search') return;
@@ -161,8 +176,11 @@
   });
   app.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
-    if (b.hasAttribute('data-filters')) { ui.open = !ui.open; refreshResults(); var ft = app.querySelector('[data-filters]'); if (ft) ft.focus(); return; }
-    if (b.hasAttribute('data-clear-filters')) { FILTERS.forEach(function (k) { ui[k] = ''; }); refreshResults(); return; }
+    if (b.hasAttribute('data-filters')) { ui.open = !ui.open; b.setAttribute('aria-expanded', String(ui.open)); document.getElementById('f-more').classList.toggle('open', ui.open); return; }
+    if (b.hasAttribute('data-clear-filters')) {
+      FILTERS.forEach(function (k) { ui[k] = ''; var el = document.getElementById('f-' + k); el.value = ''; if (el.tagName === 'SELECT' && window.UI) window.UI.syncSelect(el); });
+      refreshResults(); return;
+    }
     if (b.dataset.gal) {
       var gm = document.getElementById('gal-main'); gm.innerHTML = '<img src="' + esc(b.dataset.gal) + '" alt="">'; window.UI && window.UI.enhance(gm);
       Array.prototype.forEach.call(document.querySelectorAll('.gal-thumbs button'), function (x) { x.setAttribute('aria-current', String(x === b)); });
@@ -188,7 +206,7 @@
         lastJson = text; STATE = data; S = data.settings;
         if (first) { render(); return; }
         var y = window.scrollY, r = document.getElementById('results');
-        if (route().view === 'home' && r) r.innerHTML = resultsHtml(); else render();
+        if (route().view === 'home' && r) refreshResults(); else render();
         window.scrollTo(0, y);
       })
       .catch(function () { loading = false; if (first) app.innerHTML = '<div class="loading">โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าอีกครั้ง</div>'; });
