@@ -108,7 +108,7 @@
    "desc": "",
    "lat": "",
    "lng": "",
-   "status": "reserved",
+   "status": "sold",
    "featured": false,
    "published": true,
    "images": [],
@@ -143,5 +143,5 @@
    "updated": "2026-12-30"
   }
  ],
- "rev": 1798601973036
+ "rev": 1798602102527
 }
