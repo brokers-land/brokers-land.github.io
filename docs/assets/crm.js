@@ -181,7 +181,7 @@
     var ids = ctx.lands().map(function (l) { return l.id; });
     f.lands.forEach(function (i) { if (ids.indexOf(i) < 0) ids.push(i); });
     ids.sort(function (a, b) { return b - a; });
-    var info = '<form id="crm-form"><fieldset' + dis + '><div class="panel form"><h2>' + (isNew ? 'เพิ่มลูกค้า' : 'ข้อมูลลูกค้า') + '</h2>' +
+    var info = '<form id="crm-form"><fieldset' + dis + '><div class="panel form"><h2>' + 'ข้อมูลลูกค้า</h2>' +
       input('c-name', 'ชื่อลูกค้า *', f.name, 'required maxlength="120" autocomplete="off"') +
       '<div class="cols two">' + input('c-phone', 'เบอร์โทร', f.phone, 'type="tel" maxlength="40" autocomplete="off"') + input('c-line', 'LINE', f.line, 'maxlength="80" autocomplete="off"') + '</div>' +
       '<div class="cols two"><label for="c-status"><span class="lbl">สถานะ</span><select id="c-status">' + statusOpts(f.status) + '</select></label>' +
@@ -193,8 +193,8 @@
       (isNew ? '<h2>การคุยครั้งแรก (เว้นว่างได้)</h2>' + logFields(logDraft()) : '') +
       '<div class="acts"><button class="btn" type="submit">' + (st.busy ? 'กำลังบันทึก…' : isNew ? 'บันทึกลูกค้า' : 'บันทึกข้อมูล') + '</button>' +
       (isNew ? '' : '<button class="btn danger" type="button" data-crm="del" data-tip="ลบลูกค้าและบันทึกการคุยทั้งหมด กดสองครั้งเพื่อยืนยัน">ลบลูกค้า</button>') + '</div></div></fieldset></form>';
-    var back = '<div class="listbar"><button class="btn ghost sm" data-crm="back"' + dis + '>← กลับ</button>' +
-      (c ? '<b>' + esc(c.name) + '</b>' + chip(c.status) + (c.phone ? '<a class="btn ghost sm" href="tel:' + esc(c.phone.replace(/[^\d+]/g, '')) + '">โทร ' + esc(c.phone) + '</a>' : '') : '') + '</div>';
+    var back = '<div class="crm-head"><button class="crm-back" data-crm="back"' + dis + '>← ' + (st.from === 'day' ? 'บันทึกรายวัน' : 'ลูกค้าทั้งหมด') + '</button>' +
+      '<h1>' + (c ? esc(c.name) + chip(c.status) : 'เพิ่มลูกค้า') + '</h1>' + (c && c.phone ? '<a href="tel:' + esc(c.phone.replace(/[^\d+]/g, '')) + '">โทร ' + esc(c.phone) + '</a>' : '') + '</div>';
     if (isNew) return back + '<div class="crm-one">' + info + '</div>';
     var logs = c.logs.slice().sort(byNew).map(function (l) {
       return '<div class="crm-log"><div class="crm-log-h"><b>' + esc(B.fmtDate(l.date, true)) + '</b><span class="muted">' + esc(l.ch) + '</span><span class="crm-log-a">' +

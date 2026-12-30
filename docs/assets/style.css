@@ -135,9 +135,11 @@ footer ul { list-style: none; padding: 0; margin: 6px 0 0; color: var(--ink-2); 
 .adminbar { background: var(--ink); color: #ffffff; font-size: .9rem; }
 .adminbar .wrap { display: flex; gap: 12px; align-items: center; padding-block: 6px; flex-wrap: wrap; }
 .adminbar .btn { background: #ffffff; color: var(--ink); border-color: #ffffff; }
-.tabs { display: flex; gap: 6px; padding-block: 20px 16px; flex-wrap: wrap; align-items: center; }
-.tabs button[aria-pressed="true"] { background: var(--field); color: var(--field-ink); }
-.tabs [data-reload] { margin-left: auto; }
+.tabs { display: flex; gap: 0 24px; padding-top: 12px; margin-bottom: 20px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); }
+.tabs [data-tab] { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; margin-bottom: -1px; padding: 10px 2px; color: var(--ink-2); }
+.tabs [data-tab]:hover { background: none; color: var(--field); }
+.tabs [data-tab][aria-pressed="true"] { color: var(--field); border-bottom-color: var(--field); }
+.tabs [data-reload] { margin-left: auto; border-color: transparent; }
 .listbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 14px; }
 .listbar input { flex: 1 1 260px; max-width: 420px; min-width: 0; border: 1px solid var(--line); background: var(--sheet); border-radius: 10px; padding: 8px 14px; }
 .listbar .muted { font-size: .9rem; }
@@ -147,9 +149,12 @@ footer ul { list-style: none; padding: 0; margin: 6px 0 0; color: var(--ink-2); 
 #crm { padding-bottom: 40px; }
 #crm fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .crm-views { display: flex; gap: 6px; }
-.crm-views .btn, .listbar a.btn { margin-left: 0; }
+.crm-views .btn { margin-left: 0; }
 .crm-views button[aria-pressed="true"] { background: var(--field); color: var(--field-ink); }
-.listbar .btn[data-crm="back"] { margin-left: 0; }
+.crm-head { margin-bottom: 18px; }
+.crm-back { background: none; border: 0; padding: 0; color: var(--ink-2); font-size: .9rem; cursor: pointer; }
+.crm-back:hover { color: var(--field); text-decoration: underline; }
+.crm-head h1 { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 1.5rem; margin-top: 4px; overflow-wrap: anywhere; }
 .listbar .dd { width: 190px; }
 .crm-daypick { width: 220px; }
 .crm-talking { background: var(--field); } .crm-visit { background: var(--hold); } .crm-deal { background: var(--ok); } .crm-lost { background: var(--ink-2); }
