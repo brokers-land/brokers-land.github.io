@@ -134,6 +134,7 @@
       });
     }).then(function () {
       dataSha = newSha; STATE = next; S = next.settings;
+      newImages.forEach(function (img) { justSaved[img.path] = img.data; });
       // เก็บกวาดสำเนาที่เปิดให้เห็นแล้ว ถ้าไม่สำเร็จไม่เป็นไร การบันทึกครั้งหน้าจะทำให้เอง
       if (!PRIV.err) return putHidden(final, next.rev).catch(function () {});
     });
@@ -174,6 +175,16 @@
     ui.fresh = true; // หน้าจอยังเป็นค่าเก่า ห้ามอ่านกลับมาทับร่าง
     if (hit.length) ui.error = hit.join(', ') + ' ถูกแก้จากที่อื่นในช่องเดียวกับที่คุณแก้ค้างไว้ ตรวจให้แน่ใจก่อนบันทึก เพราะค่าที่คุณพิมพ์จะทับของเดิม';
   }
+
+  // หน้าเว็บจริงใช้เวลา 1–2 นาทีกว่ารูปใหม่จะขึ้น ระหว่างนั้นใช้รูปที่อยู่ในเครื่อง ถ้าไม่มีให้ดึงจาก GitHub โดยตรง
+  var justSaved = {};
+  function imgSrc(img) { return (typeof img === 'string' && justSaved[img]) || B.imgSrc(img); }
+  function thumb(l) { var src = l.images && l.images.length ? imgSrc(l.images[0]) : ''; return src ? '<img src="' + esc(src) + '" alt="" loading="lazy">' : B.noPhoto(); }
+  app.addEventListener('error', function (e) {
+    var el = e.target, src = el.tagName === 'IMG' ? el.getAttribute('src') : '';
+    if (/^uploads\//.test(src)) el.src = 'https://raw.githubusercontent.com/' + [CFG.owner, CFG.repo, CFG.branch].map(encodeURIComponent).join('/') + '/' + DIR + src;
+    else if (src) el.outerHTML = B.noPhoto();
+  }, true);
 
   function imagePaths(state) {
     var s = {};
@@ -479,7 +490,7 @@
   function landTable() {
     var dis = ui.busy ? ' disabled' : '';
     var rows = STATE.lands.slice().sort(function (a, b) { return b.id - a.id; }).map(function (l) {
-      return '<tr data-land="' + l.id + '"><td>' + B.cover(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + (dirty(ui.drafts[l.id]) ? ' · <b>มีร่างที่ยังไม่บันทึก</b>' : '') + '</small></td>' +
+      return '<tr data-land="' + l.id + '"><td>' + thumb(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + (dirty(ui.drafts[l.id]) ? ' · <b>มีร่างที่ยังไม่บันทึก</b>' : '') + '</small></td>' +
         '<td>' + esc([l.district, l.province].filter(Boolean).join(', ') || '-') + '</td><td class="num"><span class="has-tip" data-tip="' + esc(B.areaTip(l)) + '">' + esc(B.deedNotation(l)) + '</span></td><td>' + B.priceShort(l.price) + '</td>' +
         '<td><select data-status="' + l.id + '" aria-label="สถานะ" data-tip="เปลี่ยนสถานะแล้วบันทึกทันที"' + dis + '>' + statusOpts(l.status) + '</select>' +
         (l.status === 'sold' && l.soldDate ? '<small class="muted" style="display:block;margin-top:4px">ขายเมื่อ ' + esc(B.fmtDate(l.soldDate)) + '</small>' : '') + '</td>' +
@@ -502,14 +513,16 @@
   function landForm() {
     var h = ui.drafts[ui.key], d = h.d;
     var imgs = d.images.map(function (img, i) {
-      return '<figure><img src="' + esc(B.imgSrc(img)) + '" alt="">' + (i === 0 ? '<span class="cover">รูปปก</span>' : '') + '<figcaption>' +
+      return '<figure><img src="' + esc(imgSrc(img)) + '" alt="">' + (i === 0 ? '<span class="cover">รูปปก</span>' : '') + '<figcaption>' +
         (i ? '<button type="button" class="btn ghost sm" data-cover="' + i + '" data-tip="ใช้รูปนี้เป็นรูปแรกบนการ์ดประกาศ">ตั้งเป็นปก</button>' : '') + '<button type="button" class="btn danger sm" data-rmimg="' + i + '">ลบ</button></figcaption></figure>';
     }).join('');
     var mapPreview = B.hasCoords(d) ? '<iframe class="map" loading="lazy" title="ตัวอย่างแผนที่" src="https://maps.google.com/maps?q=' + n(d.lat).toFixed(6) + ',' + n(d.lng).toFixed(6) + '&z=15&output=embed"></iframe>' : '';
     return backNote(h, ' ถ้าจะทิ้งให้กด "ยกเลิก"') + '<form class="formgrid" id="landform" data-key="' + ui.key + '"' + (ui.saving === String(ui.key) ? ' inert' : '') + '><div class="form">' +
-      '<div class="panel form"><h2>' + (d.id ? 'แก้ไขประกาศ <span class="num muted">' + B.code(d) + '</span>' : 'เพิ่มประกาศที่ดิน') + '</h2>' +
+      '<div class="panel"><h2>' + (d.id ? 'แก้ไขประกาศ <span class="num muted">' + B.code(d) + '</span>' : 'เพิ่มประกาศที่ดิน') + '</h2><div class="l-top"><div class="form">' +
       field('l-title', 'ชื่อประกาศ *', d.title, 'required maxlength="200" placeholder="เช่น ที่ดินเปล่าติดถนนใหญ่ ใกล้ตัวเมือง"') +
-      '<div class="cols two">' + sel('l-type', 'ประเภทที่ดิน', B.TYPES, d.type) + sel('l-deed', 'เอกสารสิทธิ์', B.DEEDS, d.deed) + '</div></div>' +
+      sel('l-type', 'ประเภทที่ดิน', B.TYPES, d.type) + sel('l-deed', 'เอกสารสิทธิ์', B.DEEDS, d.deed) + '</div>' +
+      '<div class="l-photos"><span class="lbl">รูปภาพ' + (d.images.length ? ' (' + d.images.length + ')' : '') + B.info('รูปแรกคือรูปปก ระบบย่อรูปให้อัตโนมัติ เลือกได้หลายรูปพร้อมกัน') + '</span>' +
+      '<div class="imgs' + (imgs ? '' : ' none') + '">' + imgs + '<label class="addimg" for="l-files"><input id="l-files" type="file" accept="image/*" multiple aria-label="เพิ่มรูป"' + (h.wait ? ' disabled' : '') + '><b>' + (h.wait ? 'กำลังเตรียมรูป…' : '+ เพิ่มรูป') + '</b></label></div></div></div></div>' +
       '<div class="panel form"><h2>ขนาดและราคา</h2><div class="cols">' +
       field('l-rai', 'ไร่', d.rai, 'type="number" min="0" step="1" data-calc') +
       field('l-ngan', 'งาน (0–3)' + B.info('1 งาน = 100 ตารางวา · 4 งาน = 1 ไร่') + '', d.ngan, 'type="number" min="0" max="3" step="1" data-calc') +
@@ -526,8 +539,6 @@
       field('l-road', 'ทางเข้า-ออก / หน้ากว้าง', d.road, 'placeholder="เช่น ติดถนนลาดยาง หน้ากว้าง 40 ม."') +
       field('l-utilities', 'สาธารณูปโภค', d.utilities, 'placeholder="เช่น ไฟฟ้า, ประปา"') +
       '<label for="l-desc">คำอธิบาย<textarea id="l-desc" rows="6">' + esc(d.desc) + '</textarea></label></div>' +
-      '<div class="panel form"><h2>รูปภาพ</h2><label for="l-files">เพิ่มรูป<span class="hint">ระบบย่อรูปให้อัตโนมัติ รูปแรกคือรูปปก</span><input id="l-files" type="file" accept="image/*" multiple></label>' +
-      (imgs ? '<div class="imgs">' + imgs + '</div>' : '<p class="muted" style="margin:0">ยังไม่มีรูป หน้าเว็บจะแสดงภาพ "ยังไม่มีรูป" แทน</p>') + '</div>' +
       '</div><div><div class="panel form contact"><h2>การเผยแพร่</h2>' +
       '<label for="l-status">สถานะ<select id="l-status">' + statusOpts(d.status) + '</select></label>' +
       '<label for="l-listed"><span class="lbl">วันที่ลงประกาศ</span><input type="hidden" id="l-listed" value="' + esc(d.listed || d.updated || '') + '" data-datepicker data-label="วันที่ลงประกาศ"></label>' +
@@ -728,8 +739,9 @@
     if (b.dataset.edit) {
       var ek = b.dataset.edit, src = ek === 'new' ? blankLand() : findLand(Number(ek)); if (!src) return;
       capture();
-      if (!dirty(ui.drafts[ek])) { ui.drafts[ek] = holder(src); ui.drafts[ek].d.images = ui.drafts[ek].d.images || []; }
-      ui.edit = true; ui.key = ek; ui.back = true; ui.error = ''; ui.tab = 'lands';
+      ui.back = dirty(ui.drafts[ek]);
+      if (!ui.back) { ui.drafts[ek] = holder(src); ui.drafts[ek].d.images = ui.drafts[ek].d.images || []; }
+      ui.edit = true; ui.key = ek; ui.error = ''; ui.tab = 'lands';
       if (b.dataset.edit === 'new') ui.q = ''; // ให้เห็นประกาศใหม่ในตารางหลังบันทึก
       render(); window.scrollTo(0, 0); return;
     }
