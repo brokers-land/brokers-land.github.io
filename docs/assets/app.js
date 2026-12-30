@@ -48,12 +48,16 @@
 
   function render() {
     var r = route();
+    if (r.view === 'land' && !findLand(r.id) && booting) return; // ประกาศอาจเพิ่งลง รออีกทางหนึ่งตอบก่อน
     // ลิงก์แบบเก่า: เปลี่ยนเป็นลิงก์ใหม่ คัดลอกจากแถบที่อยู่ไปแชร์แล้วจะขึ้นรูปของแปลง
     if (r.view === 'land' && location.hash && findLand(r.id)) history.replaceState(null, '', ROOT + 'land/' + r.id + '.html');
-    var nav = '<a class="btn ghost sm" href="#">ประกาศทั้งหมด</a>' + (S.phone ? '<a class="btn sm num" href="tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')) + '" data-tip="กดเพื่อโทรหาเรา">โทร ' + esc(S.phone) + '</a>' : '');
     document.title = (r.view === 'land' && findLand(r.id) ? findLand(r.id).title + ' | ' : '') + S.siteName;
-    app.innerHTML = B.header(S, nav) + (r.view === 'land' ? landPage(r.id) : homePage()) + B.footer(S) + callBar();
+    app.innerHTML = page(r);
     if (r.view === 'home') drawContours();
+  }
+  function page(r) {
+    var nav = '<a class="btn ghost sm" href="#">ประกาศทั้งหมด</a>' + (S.phone ? '<a class="btn sm num" href="tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')) + '" data-tip="กดเพื่อโทรหาเรา">โทร ' + esc(S.phone) + '</a>' : '');
+    return B.header(S, nav) + (r.view === 'land' ? landPage(r.id) : homePage()) + B.footer(S) + callBar();
   }
 
   function telHref() { return 'tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')); }
@@ -210,30 +214,89 @@
   window.addEventListener('popstate', go);
   window.addEventListener('resize', function () { if (route().view === 'home') drawContours(); });
 
-  // โหลดข้อมูลล่าสุด และโหลดใหม่ทุกครั้งที่กลับมาดูหน้านี้ (ราคา/สถานะที่ admin แก้จะขึ้นทันที)
-  var lastJson = '', loading = false;
-  function load(first) {
-    if (loading) return; loading = true;
-    fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
-      .then(function (text) {
-        loading = false;
-        if (text === lastJson) return;
-        var data = JSON.parse(text);
-        var flip = S && (S.showPrice === false) !== (data.settings.showPrice === false);
-        if (flip) { ui.minP = ui.maxP = ''; if (/^p-/.test(ui.sort)) ui.sort = 'new'; }
-        lastJson = text; STATE = data; S = data.settings;
-        if (first) { render(); return; }
-        var y = window.scrollY, r = document.getElementById('results');
-        if (route().view === 'home' && r && !flip) refreshResults(); else render();
-        window.scrollTo(0, y);
-      })
-      .catch(function () { loading = false; if (first) app.innerHTML = '<div class="loading">โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าอีกครั้ง</div>'; });
+  // ---------- โหลดข้อมูล ----------
+  // data/site.json บนเว็บช้ากว่าที่ admin บันทึก 1–2 นาที จึงถาม GitHub โดยตรงควบคู่กัน แล้วใช้ชุดที่ใหม่กว่า
+  // GitHub ให้ถามได้ 60 ครั้ง/ชั่วโมงต่อเน็ตหนึ่งวง ถ้าถามไม่ได้ก็ใช้ data/site.json ตามเดิม
+  var CFG = window.BL_CONFIG || {}, DIR = CFG.dir ? CFG.dir.replace(/\/+$/, '') + '/' : '';
+  var repoUrl = [CFG.owner, CFG.repo].map(encodeURIComponent).join('/');
+  var FRESH_URL = CFG.owner && CFG.repo ? 'https://api.github.com/repos/' + repoUrl + '/contents/' + DIR + 'data/site.json' + (CFG.branch ? '?ref=' + encodeURIComponent(CFG.branch) : '') : '';
+  var FRESH_GAP = 2 * 60 * 1000, PAUSE_KEY = 'bl-fresh-pause';
+  var lastJson = '', booting = true, loading = false, freshAt = 0, freshBusy = false, gotFresh = false;
+
+  function pausedUntil() { try { return Number(localStorage.getItem(PAUSE_KEY)) || 0; } catch (e) { return 0; } }
+  function pause(until) { try { localStorage.setItem(PAUSE_KEY, String(until)); } catch (e) {} }
+
+  function apply(text, fresh) {
+    if (text === lastJson) { gotFresh = gotFresh || fresh; return; }
+    var data = JSON.parse(text), cur = STATE ? n(STATE.rev) : -1, rev = n(data.rev);
+    if (!data.lands || !data.settings) throw new Error('bad data');
+    // ห้ามย้อนกลับไปใช้ข้อมูลเก่ากว่าที่แสดงอยู่
+    if (rev < cur || (rev === cur && gotFresh && !fresh)) return;
+    var first = !STATE, flip = S && (S.showPrice === false) !== (data.settings.showPrice === false);
+    if (flip) { ui.minP = ui.maxP = ''; if (/^p-/.test(ui.sort)) ui.sort = 'new'; }
+    lastJson = text; STATE = data; S = data.settings; gotFresh = gotFresh || fresh;
+    if (first) { render(); return; }
+    var y = window.scrollY;
+    if (route().view === 'home' && document.getElementById('results') && !flip) refreshHome(); else render();
+    window.scrollTo(0, y);
   }
+
+  // อัปเดตหน้าแรกทีละส่วน ไม่แตะช่องค้นหาและตัวกรองที่ลูกค้ากำลังใช้
+  function refreshHome() {
+    var t = document.createElement('template');
+    t.innerHTML = page(route());
+    ['.top', '.hero h1', '.hero p', '.stats', 'footer', '.callbar'].forEach(function (sel) {
+      var a = app.querySelector(sel), b = t.content.querySelector(sel);
+      if (a && b) { if (a.outerHTML !== b.outerHTML) a.replaceWith(b); } else if (a) a.remove(); else if (b) app.appendChild(b);
+    });
+    document.title = S.siteName;
+    var p = document.getElementById('f-province'), v = p.value;
+    p.innerHTML = opts(provinces(), v, 'ทุกจังหวัด');
+    if (p.value !== v) { p.value = ''; ui.province = ''; }
+    if (window.UI) window.UI.syncSelect(p);
+    refreshResults();
+  }
+
+  function loadFresh() {
+    if (!FRESH_URL || freshBusy || Date.now() < pausedUntil()) return Promise.resolve();
+    freshBusy = true; freshAt = Date.now();
+    var limit = window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined;
+    return fetch(FRESH_URL, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store', signal: limit }).then(function (r) {
+      if (r.ok) return r.text().then(function (text) { apply(text, true); });
+      // โควตาเต็ม: หยุดถามจนถึงเวลาที่ GitHub บอก
+      if (r.status === 403 || r.status === 429) pause(Math.min(n(r.headers.get('X-RateLimit-Reset')) * 1000 || Infinity, Date.now() + 60 * 60 * 1000));
+    }).catch(function () {}).then(function () { freshBusy = false; });
+  }
+  function loadSite() {
+    if (loading) return Promise.resolve();
+    loading = true;
+    return fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (text) { apply(text, false); })
+      .catch(function () {}).then(function () { loading = false; });
+  }
+  function start() {
+    Promise.all([loadSite(), loadFresh()]).then(function () {
+      booting = false;
+      if (!STATE) { app.innerHTML = '<div class="loading">โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าอีกครั้ง</div>'; return; }
+      if (route().view === 'land' && !findLand(route().id)) render(); // รอครบทั้งสองทางแล้วจึงบอกว่าไม่พบ
+    });
+  }
+  function comeBack() { if (!STATE) return; loadSite(); if (Date.now() - freshAt > FRESH_GAP) loadFresh(); }
+
+  // รูปที่เพิ่งลงยังไม่ขึ้นบนเว็บ: ดึงจาก GitHub ก่อน ถ้าไม่มีจริง ๆ ใช้ภาพแทน
+  app.addEventListener('error', function (e) {
+    var el = e.target; if (el.tagName !== 'IMG') return;
+    var src = el.getAttribute('src') || '';
+    if (/^uploads\//.test(src) && CFG.owner && CFG.repo) el.src = 'https://raw.githubusercontent.com/' + repoUrl + '/' + (CFG.branch ? encodeURIComponent(CFG.branch) : 'HEAD') + '/' + DIR + src;
+    else el.outerHTML = B.noPhoto();
+  }, true);
+
   app.innerHTML = B.skHome();
-  load(true);
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && STATE) load(false); });
-  window.addEventListener('pageshow', function (e) { if (e.persisted && STATE) load(false); });
-  window.addEventListener('focus', function () { if (STATE) load(false); });
-  setInterval(function () { if (STATE && document.visibilityState === 'visible') load(false); }, 60000);
+  start();
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') comeBack(); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
+  window.addEventListener('focus', comeBack);
+  // หน้าที่เปิดค้างไว้เช็กจากไฟล์บนเว็บเท่านั้น จะได้ไม่กินโควตา
+  setInterval(function () { if (STATE && document.visibilityState === 'visible') loadSite(); }, 60000);
 })();

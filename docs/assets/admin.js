@@ -210,10 +210,10 @@
   function watchLive(rev) {
     clearTimeout(watchTimer);
     var started = Date.now();
-    setLive('wait', '✓ บันทึกแล้ว · ลูกค้าจะเห็นข้อมูลใหม่ภายใน 1–2 นาที');
+    setLive('wait', '✓ บันทึกแล้ว · ลูกค้าที่เปิดหรือรีเฟรชหน้าเว็บจะเห็นข้อมูลใหม่ · ก่อนส่งลิงก์ใน LINE รอ 1–2 นาที');
     (function check() {
       fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.rev === rev) { setLive('ok', '✓ หน้าเว็บอัปเดตแล้ว ลูกค้าเห็นข้อมูลใหม่แล้ว'); B.toast('หน้าเว็บอัปเดตแล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
+        if (d.rev === rev) { setLive('ok', '✓ หน้าเว็บอัปเดตครบแล้ว ส่งลิงก์ให้ลูกค้าได้เลย'); B.toast('หน้าเว็บอัปเดตแล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
         throw new Error('old');
       }).catch(function () {
         if (Date.now() - started > 6 * 60 * 1000) { setLive('err', 'หน้าเว็บยังไม่อัปเดต ลองรีเฟรชหน้าเว็บอีกครั้งในอีกสักครู่'); return; }
@@ -287,7 +287,7 @@
     var steps = [
       ['เปิดหน้าสร้าง Token บน GitHub', 'กดปุ่มด้านล่าง แล้วตั้งชื่ออะไรก็ได้ เช่น brokers-land-admin'],
       ['Resource owner เลือก <b>' + esc(CFG.owner) + '</b>', 'ถ้ายังเป็นชื่อบัญชีส่วนตัว Token จะใช้กับเว็บนี้ไม่ได้'],
-      ['Repository access เลือก <b>Only select repositories</b>', 'แล้วเลือก <code>' + esc(CFG.repo) + '</code>'],
+      ['Repository access เลือก <b>Only select repositories</b>', 'แล้วเลือก <code>' + esc(CFG.repo) + '</code>' + (CFG.crmRepo ? ' และ <code>' + esc(CFG.crmRepo) + '</code> (เก็บข้อมูลลูกค้าและประกาศที่ซ่อน)' : '')],
       ['Permissions เลือก <b>Contents: Read and write</b>', 'จากนั้นกด Generate token แล้วคัดลอกมาวาง']
     ];
     return '<div class="auth">' +
@@ -297,7 +297,7 @@
         '<ul class="auth-feats">' +
           '<li><span>' + ICON.plot + '</span><div><b>ลงประกาศพร้อมรูปและพิกัด</b><small>ใส่ขนาดเป็นไร่-งาน-ตร.ว. ระบบคิดราคาต่อตารางวาให้</small></div></li>' +
           '<li><span>' + ICON.tag + '</span><div><b>อัปเดตสถานะในคลิกเดียว</b><small>พร้อมขาย · ติดจอง · ขายแล้ว พร้อมวันที่ขาย</small></div></li>' +
-          '<li><span>' + ICON.bolt + '</span><div><b>ลูกค้าเห็นภายใน 1–2 นาที</b><small>บันทึกลง GitHub แล้วหน้าเว็บอัปเดตเอง</small></div></li>' +
+          '<li><span>' + ICON.bolt + '</span><div><b>บันทึกแล้วลูกค้าเห็นเลย</b><small>แค่เปิดหรือรีเฟรชหน้าเว็บ บางครั้งอาจช้า 1–2 นาที</small></div></li>' +
         '</ul></div>' +
         '<div class="auth-repo">เชื่อมกับ <span class="num">' + esc(CFG.owner + '/' + CFG.repo) + '</span></div>' +
       '</div></aside>' +
@@ -510,7 +510,7 @@
       '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน' + (dirty(ui.drafts['new']) ? ' (มีร่างค้าง)' : '') + '</button></div>' +
       '<div class="tablewrap"><table class="list"><thead><tr><th></th><th>ประกาศ</th><th>ที่ตั้ง</th><th>ไร่-งาน-ตร.ว.</th><th>ราคา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">ยังไม่มีประกาศ กด "เพิ่มประกาศที่ดิน" เพื่อเริ่ม</td></tr>') + '<tr id="land-none" hidden><td colspan="7" class="muted" style="text-align:center;padding:32px">ไม่พบประกาศที่ตรงกับคำค้นหา</td></tr></tbody></table></div>' +
-      '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub และหน้าเว็บจะอัปเดตภายใน 1–2 นาที</p>';
+      '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub ลูกค้าที่เปิดหรือรีเฟรชหน้าเว็บจะเห็นข้อมูลใหม่ (บางครั้งอาจช้า 1–2 นาที)</p>';
   }
 
   function blankLand() { return { id: null, title: '', type: '', deed: '', province: '', district: '', subdistrict: '', address: '', rai: 0, ngan: 0, wa: 0, price: 0, road: '', utilities: '', desc: '', lat: '', lng: '', status: 'available', featured: false, published: true, images: [], listed: today(), soldDate: '' }; }

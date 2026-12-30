@@ -14,5 +14,5 @@ window.BL_CONFIG = {
   if (!/\.github\.io$/.test(host)) return;
   c.owner = host.replace(/\.github\.io$/, '');
   var first = location.pathname.split('/')[1] || '';
-  c.repo = (first && first !== c.dir && !/\.html?$/.test(first)) ? decodeURIComponent(first) : host;
+  c.repo = (first && first !== c.dir && first !== 'land' && !/\.html?$/.test(first)) ? decodeURIComponent(first) : host;
 })(window.BL_CONFIG);

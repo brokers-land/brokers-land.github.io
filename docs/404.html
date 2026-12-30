@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    // ประกาศที่เพิ่งลงอาจยังไม่มีไฟล์หน้าของตัวเอง ให้หน้าแรกเปิดให้แทน
+    var m = /^(.*\/)land\/(\d+)(?:\.html)?$/.exec(location.pathname);
+    if (m) location.replace(m[1] + '#land-' + m[2]);
+  </script>
   <title>ไม่พบหน้านี้ | Brokers Land</title>
   <meta name="robots" content="noindex">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
