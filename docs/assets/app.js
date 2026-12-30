@@ -285,7 +285,24 @@
       if (route().view === 'land' && !findLand(route().id)) render(); // รอครบทั้งสองทางแล้วจึงบอกว่าไม่พบ
     });
   }
-  function comeBack() { if (!STATE) return; loadSite(); if (Date.now() - freshAt > FRESH_GAP) loadFresh(); }
+  function comeBack() { listen(); if (!STATE) return; loadSite(); if (!streamOk && Date.now() - freshAt > FRESH_GAP) loadFresh(); }
+
+  // Firebase (ถ้าตั้งค่าไว้): ต่อสายค้างไว้ admin บันทึกเมื่อไหร่หน้านี้เปลี่ยนเอง ปิดสายเมื่อไม่ได้เปิดดูเพื่อไม่ให้เต็มโควตา
+  var FB = String((CFG.firebase || {}).url || '').replace(/\/+$/, ''), stream = null, streamOk = false;
+  function listen() {
+    if (!FB || !window.EventSource || document.visibilityState !== 'visible' || (stream && stream.readyState !== 2)) return;
+    var es = stream = new EventSource(FB + '/live.json');
+    es.addEventListener('put', function (e) {
+      try {
+        var d = JSON.parse(e.data).data;
+        streamOk = true;
+        if (d && typeof d.data === 'string') apply(d.data, true);
+      } catch (er) {}
+    });
+    es.addEventListener('cancel', function () { streamOk = false; es.close(); });
+    es.onerror = function () { streamOk = false; };
+  }
+  function hangUp() { if (stream) stream.close(); stream = null; streamOk = false; }
 
   // admin เพิ่งบันทึกในเบราว์เซอร์เดียวกัน: ใช้ข้อมูลชุดนั้นได้เลย ไม่ต้องถาม GitHub
   function applySaved(text) { if (STATE && text && text.charAt(0) === '{') try { apply(text, true); } catch (e) {} }
@@ -306,10 +323,11 @@
   }, true);
 
   app.innerHTML = B.skHome();
-  start();
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') comeBack(); });
+  start(); listen();
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') comeBack(); else hangUp(); });
+  window.addEventListener('pagehide', hangUp);
   window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
   window.addEventListener('focus', comeBack);
   // หน้าที่เปิดค้างไว้เช็กจากไฟล์บนเว็บเท่านั้น จะได้ไม่กินโควตา
-  setInterval(function () { if (STATE && document.visibilityState === 'visible') loadSite(); }, 60000);
+  setInterval(function () { if (document.visibilityState === 'visible') { listen(); if (STATE) loadSite(); } }, 60000);
 })();

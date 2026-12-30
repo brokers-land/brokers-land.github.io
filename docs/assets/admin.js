@@ -90,8 +90,11 @@
         capture(); if (p.done) p.done(); B.toast('ข้อมูลที่บันทึกก่อนหน้านี้เข้าเรียบร้อยแล้ว');
       });
       rebaseAll();
+      if (window.LIVE) window.LIVE.start(STATE.rev || 0, pubText(STATE));
     });
   }
+  // ข้อมูลเฉพาะส่วนที่ลูกค้าเห็นได้
+  function pubText(state) { return JSON.stringify(split(state).pub); }
 
   // บันทึกทุกอย่างใน 1 commit: site.json + หน้าของแต่ละแปลง + รูปใหม่ + ลบรูปและหน้าที่ไม่ใช้แล้ว
   function commit(next, newImages, removedPaths, message) {
@@ -251,8 +254,11 @@
       if (wasEdit && !ui.edit) window.scrollTo(0, 0);
       B.toast(msg);
       // ส่งข้อมูลชุดใหม่ (เฉพาะส่วนที่เป็นสาธารณะ) ให้หน้าลูกค้าในเบราว์เซอร์นี้ จะได้เปลี่ยนทันที
-      try { localStorage.setItem('bl-saved', JSON.stringify(split(next).pub)); } catch (e) { try { localStorage.removeItem('bl-saved'); } catch (e2) {} }
+      try { localStorage.setItem('bl-saved', pubText(next)); } catch (e) { try { localStorage.removeItem('bl-saved'); } catch (e2) {} }
       watchLive(next.rev);
+      if (window.LIVE) window.LIVE.publish(next.rev, pubText(next)).then(function () {
+        if (window.LIVE.problem()) { clearTimeout(hideTimer); setLive('err', 'บันทึกแล้ว แต่ส่งให้หน้าที่ลูกค้าเปิดค้างอยู่ไม่สำเร็จ (Firebase) ดูรายละเอียดในหน้าตั้งค่า · ลูกค้าที่รีเฟรชยังเห็นข้อมูลใหม่'); }
+      });
     }, function (err) {
       ui.busy = false; ui.saving = '';
       if (!err.conflict) ui.pending.push({ rev: next.rev, done: done, item: item });
@@ -273,6 +279,7 @@
   // keep = Token ใช้ไม่ได้แล้ว แต่เก็บร่างที่พิมพ์ค้างไว้ให้ทำต่อหลังเข้าสู่ระบบใหม่
   function logout(keep) {
     if (window.CRM) window.CRM.reset(keep);
+    if (!keep && window.LIVE) window.LIVE.reset();
     if (!keep) { ui.drafts = {}; ui.site = null; ui.pending = []; ui.edit = false; }
     token = ''; try { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
@@ -583,7 +590,7 @@
       '<div><div class="panel form contact"><h2>การแสดงผล</h2>' +
       '<label class="check"><input type="checkbox" id="s-showPrice"' + (d.showPrice !== false ? ' checked' : '') + '> แสดงราคาบนหน้าเว็บ</label>' +
       '<span class="hint muted" style="font-size:.85rem">ถ้าไม่เลือก ทุกประกาศจะแสดง "สอบถามราคา" และราคาจริงจะเก็บใน repository ส่วนตัว (ระวังราคาที่พิมพ์ไว้ในคำอธิบาย)</span>' +
-      '<button class="btn" type="submit"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า') + '</button></div></div></form>';
+      '<button class="btn" type="submit"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า') + '</button></div></div></form>' + (window.LIVE ? '<div id="livepanel" style="margin-top:20px">' + window.LIVE.html() + '</div>' : '');
   }
 
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
@@ -677,6 +684,7 @@
         h.d.images = h.d.images.map(function (i) { return i && i.path && item.images.indexOf(i.path) >= 0 ? i.path : i; });
         ui.drafts[item.id] = h; if (String(ui.key) === key) ui.key = item.id;
       }, item.id);
+    } else if (id === 'liveform') { window.LIVE.connect(val('fb-email'), document.getElementById('fb-pass').value);
     } else if (id === 'siteform') {
       var next2 = cloneState(), s = next2.settings;
       if (ui.busy) return;
