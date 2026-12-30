@@ -39,6 +39,8 @@
 3. Permissions → Repository permissions → **Contents: Read and write**
 4. Generate token แล้วนำไปวางในหน้า `admin.html`
 
+แต่ละแปลงมีหน้าของตัวเองที่ `docs/land/<รหัส>.html` ลิงก์ที่แชร์จึงขึ้นรูป ชื่อ และราคาของแปลงนั้น หน้า admin สร้างและลบไฟล์เหล่านี้ให้เองทุกครั้งที่บันทึก ถ้าแก้ `site.json` ด้วยมือให้รัน `node scripts/build-land-pages.js`
+
 ทุกครั้งที่กดบันทึก ระบบจะ commit ข้อมูลและรูปลง GitHub และหน้าเว็บจะอัปเดตภายใน 1–2 นาที
 
 **แท็บลูกค้า (รายชื่อและบันทึกการคุย)** เก็บใน repository ส่วนตัวแยกต่างหาก เพราะ repository ของเว็บเป็นสาธารณะ

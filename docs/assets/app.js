@@ -3,6 +3,9 @@
   'use strict';
   var B = window.BL, esc = B.esc, n = B.n, fmt = B.fmt;
   var app = document.getElementById('app');
+  // หน้าแรกและหน้า land/<รหัส>.html ใช้โค้ดชุดเดียวกัน ให้ลิงก์และไฟล์ทุกอย่างอ้างจากหน้าแรกเสมอ
+  var ROOT = new URL('../', document.currentScript.src).href;
+  if (!document.querySelector('base')) { var baseEl = document.createElement('base'); baseEl.href = ROOT; document.head.appendChild(baseEl); }
   var STATE = null, S = null;
   var ui = { q: '', province: '', type: '', status: '', minP: '', maxP: '', minR: '', maxR: '', sort: 'new', open: false };
   var FILTERS = ['status', 'minP', 'maxP', 'minR', 'maxR'];
@@ -38,12 +41,15 @@
   }
 
   function route() {
-    var m = /^#land-(\d+)$/.exec(location.hash);
+    // #land-<รหัส> คือลิงก์แบบเก่าที่อาจส่งให้ลูกค้าไปแล้ว
+    var m = /\/land\/(\d+)(?:\.html)?$/.exec(location.pathname) || /^#land-(\d+)$/.exec(location.hash);
     return m ? { view: 'land', id: Number(m[1]) } : { view: 'home' };
   }
 
   function render() {
     var r = route();
+    // ลิงก์แบบเก่า: เปลี่ยนเป็นลิงก์ใหม่ คัดลอกจากแถบที่อยู่ไปแชร์แล้วจะขึ้นรูปของแปลง
+    if (r.view === 'land' && location.hash && findLand(r.id)) history.replaceState(null, '', ROOT + 'land/' + r.id + '.html');
     var nav = '<a class="btn ghost sm" href="#">ประกาศทั้งหมด</a>' + (S.phone ? '<a class="btn sm num" href="tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')) + '" data-tip="กดเพื่อโทรหาเรา">โทร ' + esc(S.phone) + '</a>' : '');
     document.title = (r.view === 'land' && findLand(r.id) ? findLand(r.id).title + ' | ' : '') + S.siteName;
     app.innerHTML = B.header(S, nav) + (r.view === 'land' ? landPage(r.id) : homePage()) + B.footer(S) + callBar();
@@ -190,7 +196,18 @@
       try { navigator.clipboard.writeText(b.dataset.copy).then(done, fallback); } catch (er) { fallback(); }
     }
   });
-  window.addEventListener('hashchange', function () { render(); window.scrollTo(0, 0); });
+  function go() { if (!STATE) return; render(); window.scrollTo(0, 0); }
+  // เปลี่ยนหน้าโดยไม่โหลดใหม่ ตัวกรองที่เลือกไว้จึงไม่หาย
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || a.target || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var u = a.href.replace(/#$/, '');
+    if (!STATE || (u !== ROOT && !(u.indexOf(ROOT + 'land/') === 0 && /^\d+\.html$/.test(u.slice(ROOT.length + 5))))) return;
+    e.preventDefault();
+    if (u !== location.href) history.pushState(null, '', u);
+    go();
+  });
+  window.addEventListener('popstate', go);
   window.addEventListener('resize', function () { if (route().view === 'home') drawContours(); });
 
   // โหลดข้อมูลล่าสุด และโหลดใหม่ทุกครั้งที่กลับมาดูหน้านี้ (ราคา/สถานะที่ admin แก้จะขึ้นทันที)

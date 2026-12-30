@@ -75,7 +75,7 @@
 
   function card(l, S) {
     var pw = perWa(l), show = S.showPrice !== false;
-    return '<a class="card' + (l.status === 'sold' ? ' sold' : '') + '" href="#land-' + n(l.id) + '"><div class="thumb">' + cover(l) +
+    return '<a class="card' + (l.status === 'sold' ? ' sold' : '') + '" href="land/' + n(l.id) + '.html"><div class="thumb">' + cover(l) +
       '<span class="chip ' + esc(l.status) + '" data-tip="' + esc(STATUS_TIP[l.status] || '') + '">' + (STATUS[l.status] || '') + '</span>' +
       (l.sample ? '<span class="tag" data-tip="ประกาศตัวอย่าง ผู้ดูแลลบได้จากหน้า Admin">ตัวอย่าง</span>' : (l.featured ? '<span class="tag" data-tip="ประกาศแนะนำจากเรา">แนะนำ</span>' : '')) + '</div>' +
       '<div class="card-b"><h3>' + esc(l.title) + '</h3><div class="loc">' + esc(locText(l) || '-') + '</div>' +

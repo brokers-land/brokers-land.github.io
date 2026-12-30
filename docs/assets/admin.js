@@ -93,10 +93,12 @@
     });
   }
 
-  // บันทึกทุกอย่างใน 1 commit: site.json + รูปใหม่ + ลบรูปที่ไม่ใช้แล้ว
+  // บันทึกทุกอย่างใน 1 commit: site.json + หน้าของแต่ละแปลง + รูปใหม่ + ลบรูปและหน้าที่ไม่ใช้แล้ว
   function commit(next, newImages, removedPaths, message) {
     var parts = split(next), final = parts.priv;
-    var head, baseTree, newSha, known = dataSha; // จำเลขชุดข้อมูลตอนเริ่ม ใช้ตรวจว่ามีใครแก้ไปก่อนหรือไม่
+    var pages = {}, root = window.LANDPAGE.siteUrl(CFG);
+    parts.pub.lands.forEach(function (l) { pages[l.id + '.html'] = window.LANDPAGE.html(l, parts.pub.settings, root); });
+    var head, baseTree, newSha, oldPages = [], known = dataSha; // จำเลขชุดข้อมูลตอนเริ่ม ใช้ตรวจว่ามีใครแก้ไปก่อนหรือไม่
     var ref = 'heads/' + encodeURIComponent(CFG.branch);
     function blob(content, encoding) { return gh('POST', repoPath + '/git/blobs', { content: content, encoding: encoding }).then(function (b) { return b.sha; }); }
     return gh('GET', repoPath + '/git/ref/' + ref).then(function (r) {
@@ -107,6 +109,10 @@
       return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + head);
     }).then(function (f) {
       if (f.sha !== known) { var e = new Error('conflict'); e.conflict = true; throw e; }
+      // ลบได้เฉพาะไฟล์ที่มีอยู่จริง ไม่งั้น GitHub จะไม่รับทั้งชุด
+      return gh('GET', repoPath + '/contents/' + DIR + 'land?ref=' + head).catch(function (err) { if (err.status === 404) return []; throw err; });
+    }).then(function (files) {
+      oldPages = files.map(function (f) { return f.name; }).filter(function (f) { return /^\d+\.html$/.test(f); });
       // เขียนที่ซ่อนก่อนเสมอ และยังไม่ลบของที่กำลังจะเปิดให้เห็น ถ้าขั้นต่อไปพลาดข้อมูลจะไม่หาย
       if (PRIV.err) {
         if (!final.lands.length && next.settings.showPrice !== false && S.showPrice !== false) return;
@@ -121,6 +127,8 @@
     }).then(function (shas) {
       newSha = shas[0];
       var entries = shas.map(function (sha, i) { return { path: i ? DIR + newImages[i - 1].path : DATA_PATH, mode: '100644', type: 'blob', sha: sha }; });
+      Object.keys(pages).forEach(function (f) { entries.push({ path: DIR + 'land/' + f, mode: '100644', type: 'blob', content: pages[f] }); });
+      oldPages.forEach(function (f) { if (!pages[f]) entries.push({ path: DIR + 'land/' + f, mode: '100644', type: 'blob', sha: null }); });
       removedPaths.forEach(function (p) { entries.push({ path: DIR + p, mode: '100644', type: 'blob', sha: null }); });
       return gh('POST', repoPath + '/git/trees', { base_tree: baseTree, tree: entries });
     }).then(function (tree) {
