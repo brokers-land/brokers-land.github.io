@@ -120,7 +120,7 @@
    "type": "ที่ดินเปล่า",
    "deed": "โฉนด (น.ส.4จ.)",
    "province": "ระยอง",
-   "district": "ปลวดแดง",
+   "district": "ปลวกแดง",
    "subdistrict": "ปลวกแดง",
    "address": "",
    "rai": 15,
@@ -137,7 +137,7 @@
    "published": true,
    "images": [],
    "listed": "2026-12-01",
-   "soldDate": "2026-12-01",
+   "soldDate": "",
    "updated": "2026-12-01"
   }
  ],
