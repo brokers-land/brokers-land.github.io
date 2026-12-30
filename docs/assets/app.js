@@ -61,7 +61,8 @@
   }
 
   function telHref() { return 'tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')); }
-  function lineHref() { return 'https://line.me/R/ti/p/' + encodeURIComponent(S.line); }
+  // บัญชีร้าน (@ชื่อ) ใช้ชื่อตรง ๆ ส่วน LINE ID ส่วนตัวต้องมี ~ นำหน้า
+  function lineHref() { var id = String(S.line).trim(); return 'https://line.me/R/ti/p/' + (id.charAt(0) === '@' ? '' : '~') + encodeURIComponent(id); }
   function callBar() {
     if (!S.phone && !S.line) return '';
     return '<div class="callbar">' + (S.phone ? '<a class="btn" href="' + telHref() + '">โทรหาเรา</a>' : '') + (S.line ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + lineHref() + '">ทัก LINE</a>' : '') + '</div>';
@@ -119,7 +120,7 @@
     var contact = '<aside class="panel contact"><h2>สนใจที่ดินแปลงนี้</h2><p class="muted" style="margin:0 0 4px">แจ้งรหัส <b class="num">' + B.code(l) + '</b> เมื่อติดต่อ</p>' +
       (S.phone ? contactRow('โทรศัพท์', S.phone) : '') + (S.line ? contactRow('LINE', S.line) : '') + (S.email ? contactRow('อีเมล', S.email) : '') +
       (S.phone ? '<a class="btn block" href="tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')) + '">โทรหาเรา</a>' : '') +
-      (S.line ? '<a class="btn ghost block" target="_blank" rel="noopener" href="https://line.me/R/ti/p/' + encodeURIComponent(S.line) + '">เพิ่มเพื่อนทาง LINE</a>' : '') +
+      (S.line ? '<a class="btn ghost block" target="_blank" rel="noopener" href="' + lineHref() + '">เพิ่มเพื่อนทาง LINE</a>' : '') +
       (B.safeHttps(S.facebook) ? '<a class="btn ghost block" target="_blank" rel="noopener" href="' + esc(S.facebook) + '">ทักทาง Facebook</a>' : '') +
       (B.safeHttps(S.formUrl) ? '<a class="btn ghost block" target="_blank" rel="noopener" href="' + esc(S.formUrl) + '">กรอกฟอร์มสอบถาม</a>' : '') +
       '</aside>';
