@@ -11,7 +11,7 @@
   var app = document.getElementById('app');
   var token = '';
   var STATE = null, S = null, dataSha = null;
-  var ui = { tab: 'lands', edit: false, draft: null, busy: false, error: '' };
+  var ui = { tab: 'lands', q: '', edit: false, draft: null, busy: false, error: '' };
 
   // ---------- GitHub API ----------
   function gh(method, path, body) {
@@ -308,24 +308,43 @@
       (ui.loading ? B.skTable(5) : ui.tab === 'site' ? siteForm() : (ui.edit ? landForm() : landTable())) + '</section>';
     app.innerHTML = page(body);
     if (ui.edit) updateCalc();
+    filterLands();
   }
 
   function opts(list, cur, all) { return '<option value="">' + all + '</option>' + list.map(function (v) { return '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join(''); }
   function statusOpts(cur) { return Object.keys(B.STATUS).map(function (k) { return '<option data-dot="' + k + '" value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + B.STATUS[k] + '</option>'; }).join(''); }
 
+  // ค้นหาในตาราง: ทุกคำที่พิมพ์ต้องอยู่ในประกาศ (ซ่อน/แสดงแถวโดยไม่วาดตารางใหม่ เพื่อไม่ให้ช่องค้นหาหลุดโฟกัส)
+  function landMatches(l, words) {
+    var text = [B.code(l), l.title, l.type, l.deed, l.province, l.district, l.subdistrict, l.address, l.desc, B.STATUS[l.status],
+      l.featured ? 'แนะนำ' : '', l.published ? '' : 'ซ่อนอยู่', l.sample ? 'ตัวอย่าง' : ''].join(' ').toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) >= 0; });
+  }
+  function filterLands() {
+    var count = document.getElementById('land-count'); if (!count) return;
+    var words = ui.q.toLowerCase().split(/\s+/).filter(Boolean), total = STATE.lands.length, shown = 0;
+    Array.prototype.forEach.call(app.querySelectorAll('tr[data-land]'), function (tr) {
+      var ok = landMatches(findLand(Number(tr.dataset.land)), words);
+      tr.hidden = !ok; if (ok) shown++;
+    });
+    count.textContent = words.length ? 'พบ ' + shown + ' จาก ' + total + ' ประกาศ' : 'ทั้งหมด ' + total + ' ประกาศ';
+    document.getElementById('land-none').hidden = !(total && !shown);
+  }
+
   function landTable() {
     var dis = ui.busy ? ' disabled' : '';
     var rows = STATE.lands.slice().sort(function (a, b) { return b.id - a.id; }).map(function (l) {
-      return '<tr><td>' + B.cover(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + '</small></td>' +
+      return '<tr data-land="' + l.id + '"><td>' + B.cover(l) + '</td><td><b>' + esc(l.title) + '</b><br><small class="muted"><span class="num">' + B.code(l) + '</span> · ' + (l.images || []).length + ' รูป' + (l.featured ? ' · แนะนำ' : '') + (l.published ? '' : ' · ซ่อนอยู่') + (l.sample ? ' · ตัวอย่าง' : '') + '</small></td>' +
         '<td>' + esc([l.district, l.province].filter(Boolean).join(', ') || '-') + '</td><td class="num"><span class="has-tip" data-tip="' + esc(B.areaTip(l)) + '">' + esc(B.deedNotation(l)) + '</span></td><td>' + B.priceShort(l.price) + '</td>' +
         '<td><select data-status="' + l.id + '" aria-label="สถานะ" data-tip="เปลี่ยนสถานะแล้วบันทึกทันที"' + dis + '>' + statusOpts(l.status) + '</select>' +
         (l.status === 'sold' && l.soldDate ? '<small class="muted" style="display:block;margin-top:4px">ขายเมื่อ ' + esc(B.fmtDate(l.soldDate)) + '</small>' : '') + '</td>' +
         '<td><div class="acts"><a class="btn ghost sm" href="./#land-' + l.id + '" target="_blank" rel="noopener" data-tip="เปิดหน้าประกาศแบบที่ลูกค้าเห็น">ดู</a><button class="btn sm" data-edit="' + l.id + '"' + dis + '>แก้ไข</button><button class="btn danger sm" data-del="' + l.id + '" data-tip="กดสองครั้งเพื่อยืนยันการลบ"' + dis + '>ลบ</button></div></td></tr>';
     }).join('');
     return (ui.busy ? '<div class="note">กำลังบันทึกลง GitHub…</div>' : '') +
-      '<div style="margin-bottom:14px"><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน</button></div>' +
+      '<div class="listbar"><input id="land-q" type="search" autocomplete="off" placeholder="ค้นหา ชื่อ รหัส จังหวัด อำเภอ หรือสถานะ" aria-label="ค้นหาประกาศ" value="' + esc(ui.q) + '">' +
+      '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน</button></div>' +
       '<div class="tablewrap"><table class="list"><thead><tr><th></th><th>ประกาศ</th><th>ที่ตั้ง</th><th>ไร่-งาน-ตร.ว.</th><th>ราคา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">ยังไม่มีประกาศ กด "เพิ่มประกาศที่ดิน" เพื่อเริ่ม</td></tr>') + '</tbody></table></div>' +
+      (rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">ยังไม่มีประกาศ กด "เพิ่มประกาศที่ดิน" เพื่อเริ่ม</td></tr>') + '<tr id="land-none" hidden><td colspan="7" class="muted" style="text-align:center;padding:32px">ไม่พบประกาศที่ตรงกับคำค้นหา</td></tr></tbody></table></div>' +
       '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub และหน้าเว็บจะอัปเดตภายใน 1–2 นาที</p>';
   }
 
@@ -487,6 +506,7 @@
   });
 
   app.addEventListener('input', function (e) {
+    if (e.target.id === 'land-q') { ui.q = e.target.value; filterLands(); return; }
     if (e.target.hasAttribute('data-calc')) updateCalc();
     if (e.target.id === 'l-gmaps') {
       var v = e.target.value, m = /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(v) || /[?&]q=(-?\d+\.\d+),\s*(-?\d+\.\d+)/.exec(v) || /(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.exec(v);
@@ -509,6 +529,7 @@
     if (b.dataset.tab) { ui.tab = b.dataset.tab; ui.edit = false; ui.error = ''; render(); return; }
     if (b.dataset.edit) {
       ui.edit = true; ui.error = '';
+      if (b.dataset.edit === 'new') ui.q = ''; // ให้เห็นประกาศใหม่ในตารางหลังบันทึก
       ui.draft = b.dataset.edit === 'new' ? blankLand() : JSON.parse(JSON.stringify(findLand(Number(b.dataset.edit))));
       render(); window.scrollTo(0, 0); return;
     }
