@@ -96,6 +96,7 @@
 
   // ---------- หน้าจอ ----------
   function draw() {
+    if (ctx.changed) ctx.changed();
     var el = document.getElementById('crm'); if (!el) return;
     var err = st.error ? '<div class="note err" role="alert">' + esc(st.error) + '</div>' : '';
     if (st.state === 'idle' || st.state === 'loading') { el.innerHTML = B.skTable(5); return; }
@@ -276,6 +277,11 @@
   }
 
   window.CRM = {
+    STATUS: STATUS,
+    info: function () { return { state: st.state, data: st.data, error: st.error }; },
+    ensure: function () { if (st.state === 'idle') load(); },
+    show: function (id) { if (st.busy || !st.data || !find(st.data, id)) return; st.from = 'list'; open(id); },
+    filter: function (land, status) { if (st.busy) return; st.view = 'list'; st.cid = null; st.q = ''; st.land = land; st.status = status; },
     init: function (app, c) { ctx = c; app.addEventListener('input', onInput); app.addEventListener('change', onInput); app.addEventListener('submit', onSubmit); app.addEventListener('click', onClick); },
     html: function () { return '<div id="crm"></div>'; },
     mount: function () { if (!document.getElementById('crm')) return; if (st.state === 'idle') load(); else draw(); },

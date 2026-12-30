@@ -11,7 +11,7 @@
   var app = document.getElementById('app');
   var token = '';
   var STATE = null, S = null, dataSha = null;
-  var ui = { tab: 'lands', q: '', edit: false, draft: null, busy: false, error: '' };
+  var ui = { tab: window.DASH && window.CRM ? 'home' : 'lands', q: '', edit: false, draft: null, busy: false, error: '' };
 
   // ---------- GitHub API ----------
   function gh(method, path, body) {
@@ -289,6 +289,7 @@
 
   // ---------- render ----------
   var ICON_PATH = {
+    home: '<rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="5" rx="1.5"/><rect x="4" y="16" width="7" height="4" rx="1.5"/><rect x="13" y="12" width="7" height="8" rx="1.5"/>',
     land: '<path d="M4 7l6-3 5 2 5-2v13l-5 3-6-3-5 2z"/><path d="M9 4.5V17M15 6v13.5"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.800a3.500 3.500 0 010 6.400M18.500 14.500c1.700.9 2.700 2.700 3 5.500"/>',
     gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -308,7 +309,7 @@
     if (!token || !STATE || ui.loginBusy) { document.body.classList.add('is-auth'); app.innerHTML = loginPage(ui.loginError); drawAuthContours(); return; }
     document.body.classList.remove('is-auth');
     var lv = ui.live || {};
-    var tabs = [['lands', 'ประกาศที่ดิน', 'land']].concat(window.CRM ? [['crm', 'ลูกค้า', 'users']] : [], [['site', 'ตั้งค่าเว็บไซต์', 'gear']]);
+    var tabs = (window.DASH && window.CRM ? [['home', 'ภาพรวม', 'home']] : []).concat([['lands', 'ประกาศที่ดิน', 'land']], window.CRM ? [['crm', 'ลูกค้า', 'users']] : [], [['site', 'ตั้งค่าเว็บไซต์', 'gear']]);
     var cur = tabs.filter(function (t) { return t[0] === ui.tab; })[0] || tabs[0];
     app.innerHTML = '<div class="shell"><aside class="rail"><a class="rail-logo" href="admin.html" aria-label="' + esc(S.siteName) + '">' + B.logo() + '</a><nav aria-label="เมนูหลัก">' +
       tabs.map(function (t) { return '<button data-tab="' + t[0] + '" aria-pressed="' + (t === cur) + '">' + svgIcon(t[2]) + '<span>' + t[1] + '</span></button>'; }).join('') + '</nav></aside>' +
@@ -318,14 +319,17 @@
       '<button class="btn ghost sm" data-logout aria-label="ออกจากระบบ">' + svgIcon('exit') + '<span>ออกจากระบบ</span></button></header><main class="shell-body">' +
       '<div id="live" class="note' + (lv.state === 'err' ? ' err' : '') + '"' + (lv.text ? '' : ' hidden') + '>' + esc(lv.text || '') + '</div>' +
       (ui.error ? '<div class="note err">' + esc(ui.error) + '</div>' : '') +
-      (ui.loading ? B.skTable(5) : ui.tab === 'crm' ? window.CRM.html() : ui.tab === 'site' ? siteForm() : (ui.edit ? landForm() : landTable())) + '</main></div></div>';
+      (ui.loading ? B.skTable(5) : ui.tab === 'home' ? '<div id="dash"></div>' : ui.tab === 'crm' ? window.CRM.html() : ui.tab === 'site' ? siteForm() : (ui.edit ? landForm() : landTable())) + '</main></div></div>';
     if (ui.edit) updateCalc();
     filterLands();
     if (window.CRM) window.CRM.mount();
+    if (ui.tab === 'home' && !ui.loading) { drawDash(); window.CRM.ensure(); }
   }
 
   function opts(list, cur, all) { return '<option value="">' + all + '</option>' + list.map(function (v) { return '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>'; }).join(''); }
   function statusOpts(cur) { return Object.keys(B.STATUS).map(function (k) { return '<option data-dot="' + k + '" value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + B.STATUS[k] + '</option>'; }).join(''); }
+
+  function drawDash() { var el = document.getElementById('dash'); if (el && STATE) el.innerHTML = window.DASH.html(STATE.lands, window.CRM.info()); }
 
   // ค้นหาในตาราง: ทุกคำที่พิมพ์ต้องอยู่ในประกาศ (ซ่อน/แสดงแถวโดยไม่วาดตารางใหม่ เพื่อไม่ให้ช่องค้นหาหลุดโฟกัส)
   function landMatches(l, words) {
@@ -539,10 +543,18 @@
     }
     if (b.hasAttribute('data-logout')) { logout(); STATE = null; ui.loginError = ''; render(); return; }
     if (b.hasAttribute('data-reload') && ui.tab === 'crm') { window.CRM.reload(); return; }
+    if (b.hasAttribute('data-reload') && ui.tab === 'home') window.CRM.reload();
     if (b.hasAttribute('data-reload')) { ui.error = ''; ui.loading = true; ui.edit = false; render(); loadData().then(function () { ui.loading = false; render(); B.toast('โหลดข้อมูลล่าสุดแล้ว'); }, function (er) { ui.loading = false; ui.error = 'โหลดข้อมูลไม่สำเร็จ: ' + er.message; render(); }); return; }
+    if (b.dataset.dash) {
+      var k = b.dataset.dash, did = b.dataset.id;
+      if (k === 'cust') window.CRM.show(Number(did));
+      if (k === 'land') window.CRM.filter(did, '');
+      if (k === 'status') window.CRM.filter('', did);
+      ui.tab = k === 'tab' ? b.dataset.to : 'crm'; ui.edit = false; ui.error = ''; render(); window.scrollTo(0, 0); return;
+    }
     if (b.dataset.tab) { ui.tab = b.dataset.tab; ui.edit = false; ui.error = ''; render(); return; }
     if (b.dataset.edit) {
-      ui.edit = true; ui.error = '';
+      ui.edit = true; ui.error = ''; ui.tab = 'lands';
       if (b.dataset.edit === 'new') ui.q = ''; // ให้เห็นประกาศใหม่ในตารางหลังบันทึก
       ui.draft = b.dataset.edit === 'new' ? blankLand() : JSON.parse(JSON.stringify(findLand(Number(b.dataset.edit))));
       render(); window.scrollTo(0, 0); return;
@@ -559,7 +571,7 @@
   });
 
   // ---------- start ----------
-  if (window.CRM) window.CRM.init(app, { gh: gh, lands: function () { return STATE ? STATE.lands : []; } });
+  if (window.CRM) window.CRM.init(app, { gh: gh, lands: function () { return STATE ? STATE.lands : []; }, changed: drawDash });
   token = getToken();
   render();
   if (token) tryLogin(token);
