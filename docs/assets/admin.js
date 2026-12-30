@@ -422,7 +422,7 @@
     d.desc = document.getElementById('l-desc').value.slice(0, 8000);
     d.status = B.STATUS[val('l-status')] ? val('l-status') : 'available';
     d.listed = val('l-listed'); d.soldDate = val('l-soldDate');
-    if (d.status === 'sold' && !d.soldDate) d.soldDate = today();
+    d.soldDate = d.status === 'sold' ? (d.soldDate || today()) : ''; // ไม่ได้ขายแล้ว = ล้างวันที่ขาย
     d.published = document.getElementById('l-published').checked; d.featured = document.getElementById('l-featured').checked;
   }
   function updateCalc() {
@@ -489,7 +489,7 @@
     var t = e.target;
     if (t.dataset.status) {
       var next = cloneState(), lid = Number(t.dataset.status);
-      next.lands.forEach(function (l) { if (l.id === lid) { l.status = t.value; l.updated = today(); if (t.value === 'sold' && !l.soldDate) l.soldDate = today(); } });
+      next.lands.forEach(function (l) { if (l.id === lid) { l.status = t.value; l.updated = today(); l.soldDate = t.value === 'sold' ? (l.soldDate || today()) : ''; } });
       save(next, 'เปลี่ยนสถานะแล้ว', 'Set ' + B.code({ id: lid }) + ' status to ' + t.value);
     } else if (t.id === 'l-files' && t.files && t.files.length) {
       readDraft();
