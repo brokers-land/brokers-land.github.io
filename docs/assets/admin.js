@@ -206,8 +206,8 @@
     return s;
   }
 
-  // หลังบันทึก: เช็กหน้าเว็บจริงจนกว่าจะเห็นข้อมูลชุดใหม่ แล้วแจ้ง admin
-  var watchTimer = null;
+  // หลังบันทึก: เฝ้าดูไฟล์บนเว็บเงียบ ๆ แจ้ง admin เฉพาะเมื่อผิดปกติ (ลูกค้าเห็นข้อมูลใหม่จาก GitHub ไปแล้ว)
+  var watchTimer = null, hideTimer = null;
   function setLive(state, text) {
     var el = document.getElementById('live');
     ui.live = { state: state, text: text };
@@ -216,10 +216,11 @@
   function watchLive(rev) {
     clearTimeout(watchTimer);
     var started = Date.now();
-    setLive('wait', '✓ บันทึกแล้ว ลูกค้าเปิดหรือรีเฟรชหน้าเว็บก็เห็นเลย · รูปตัวอย่างตอนส่งลิงก์ใน LINE จะพร้อมใน 1–2 นาที');
+    setLive('ok', '✓ บันทึกแล้ว ลูกค้าเปิดหน้าเว็บก็เห็นข้อมูลใหม่เลย');
+    clearTimeout(hideTimer); hideTimer = setTimeout(function () { setLive('', ''); }, 6000);
     (function check() {
       fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.rev === rev) { setLive('ok', '✓ พร้อมส่งลิงก์ใน LINE แล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
+        if (d.rev === rev) return; // ไฟล์บนเว็บตามทันแล้ว ไม่ต้องบอกอะไร
         throw new Error('old');
       }).catch(function () {
         if (Date.now() - started > 6 * 60 * 1000) { setLive('err', 'บันทึกแล้ว แต่ตัวอย่างลิงก์ใน LINE ยังไม่พร้อม รออีกสักครู่ก่อนส่งลิงก์'); return; }
@@ -304,7 +305,7 @@
         '<ul class="auth-feats">' +
           '<li><span>' + ICON.plot + '</span><div><b>ลงประกาศพร้อมรูปและพิกัด</b><small>ใส่ขนาดเป็นไร่-งาน-ตร.ว. ระบบคิดราคาต่อตารางวาให้</small></div></li>' +
           '<li><span>' + ICON.tag + '</span><div><b>อัปเดตสถานะในคลิกเดียว</b><small>พร้อมขาย · ติดจอง · ขายแล้ว พร้อมวันที่ขาย</small></div></li>' +
-          '<li><span>' + ICON.bolt + '</span><div><b>บันทึกแล้วลูกค้าเห็นเลย</b><small>แค่เปิดหรือรีเฟรชหน้าเว็บ บางครั้งอาจช้า 1–2 นาที</small></div></li>' +
+          '<li><span>' + ICON.bolt + '</span><div><b>บันทึกแล้วลูกค้าเห็นเลย</b><small>แค่เปิดหรือรีเฟรชหน้าเว็บ</small></div></li>' +
         '</ul></div>' +
         '<div class="auth-repo">เชื่อมกับ <span class="num">' + esc(CFG.owner + '/' + CFG.repo) + '</span></div>' +
       '</div></aside>' +
@@ -509,7 +510,7 @@
         '<td>' + esc([l.district, l.province].filter(Boolean).join(', ') || '-') + '</td><td class="num"><span class="has-tip" data-tip="' + esc(B.areaTip(l)) + '">' + esc(B.deedNotation(l)) + '</span></td><td>' + B.priceShort(l.price) + '</td>' +
         '<td><select data-status="' + l.id + '" aria-label="สถานะ" data-tip="เปลี่ยนสถานะแล้วบันทึกทันที"' + dis + '>' + statusOpts(l.status) + '</select>' +
         (l.status === 'sold' && l.soldDate ? '<small class="muted" style="display:block;margin-top:4px">ขายเมื่อ ' + esc(B.fmtDate(l.soldDate)) + '</small>' : '') + '</td>' +
-        '<td><div class="acts"><a class="btn ghost sm" href="./#land-' + l.id + '" target="_blank" rel="noopener" data-tip="เปิดหน้าประกาศแบบที่ลูกค้าเห็น">ดู</a><button class="btn sm" data-edit="' + l.id + '"' + dis + '>แก้ไข</button><button class="btn danger sm" data-del="' + l.id + '" data-tip="กดสองครั้งเพื่อยืนยันการลบ"' + dis + '>ลบ</button></div></td></tr>';
+        '<td><div class="acts"><a class="btn ghost sm" href="./#land-' + l.id + '" target="_blank" rel="noopener" data-tip="เปิดหน้าประกาศแบบที่ลูกค้าเห็น · ถ้าเพิ่งบันทึก รอ 2 นาทีก่อนส่งลิงก์ใน LINE รูปตัวอย่างจะได้ขึ้นถูก">ดู</a><button class="btn sm" data-edit="' + l.id + '"' + dis + '>แก้ไข</button><button class="btn danger sm" data-del="' + l.id + '" data-tip="กดสองครั้งเพื่อยืนยันการลบ"' + dis + '>ลบ</button></div></td></tr>';
     }).join('');
     return (ui.busy ? '<div class="note">กำลังบันทึกลง GitHub…</div>' : '') +
       (PRIV && PRIV.err ? '<div class="note">ตอนนี้ซ่อนประกาศหรือซ่อนราคาไม่ได้ และถ้าเคยซ่อนไว้จะไม่เห็นในตารางนี้ · ' + esc(PRIV.err) + '</div>' : '') +
@@ -517,7 +518,7 @@
       '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน' + (dirty(ui.drafts['new']) ? ' (มีร่างค้าง)' : '') + '</button></div>' +
       '<div class="tablewrap"><table class="list"><thead><tr><th></th><th>ประกาศ</th><th>ที่ตั้ง</th><th>ไร่-งาน-ตร.ว.</th><th>ราคา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">ยังไม่มีประกาศ กด "เพิ่มประกาศที่ดิน" เพื่อเริ่ม</td></tr>') + '<tr id="land-none" hidden><td colspan="7" class="muted" style="text-align:center;padding:32px">ไม่พบประกาศที่ตรงกับคำค้นหา</td></tr></tbody></table></div>' +
-      '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub ลูกค้าที่เปิดหรือรีเฟรชหน้าเว็บจะเห็นข้อมูลใหม่ (บางครั้งอาจช้า 1–2 นาที)</p>';
+      '<p class="muted" style="font-size:.9rem;padding-bottom:40px">ทุกการบันทึกจะเก็บลง GitHub ลูกค้าเปิดหรือรีเฟรชหน้าเว็บก็เห็นข้อมูลใหม่</p>';
   }
 
   function blankLand() { return { id: null, title: '', type: '', deed: '', province: '', district: '', subdistrict: '', address: '', rai: 0, ngan: 0, wa: 0, price: 0, road: '', utilities: '', desc: '', lat: '', lng: '', status: 'available', featured: false, published: true, images: [], listed: today(), soldDate: '' }; }
