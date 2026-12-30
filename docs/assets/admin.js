@@ -35,6 +35,9 @@
 
   function loadData() {
     return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + encodeURIComponent(CFG.branch)).then(function (f) {
+      // ไฟล์เกิน 1MB GitHub ไม่ส่งเนื้อหามาด้วย ต้องขอผ่าน blobs
+      return f.content ? f : gh('GET', repoPath + '/git/blobs/' + f.sha);
+    }).then(function (f) {
       var data = JSON.parse(b64ToText(f.content));
       dataSha = f.sha; STATE = data; S = data.settings;
       // การบันทึกครั้งก่อนที่ไม่รู้ผล (เน็ตหลุด): ถ้าเข้าไปแล้วให้ปิดร่างนั้น จะได้ไม่บันทึกซ้ำ
