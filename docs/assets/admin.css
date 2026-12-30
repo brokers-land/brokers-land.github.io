@@ -116,4 +116,4 @@ body:not(.is-auth) .crm-views .btn[aria-pressed="true"] { background: var(--shee
 .addimg input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .addimg:hover { filter: brightness(.97); } .addimg:focus-within { outline: 2px solid var(--field); outline-offset: 2px; }
 @media (max-width: 900px) { .l-top { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
-.panel > h2:has(+ .l-top) { margin-bottom: 14px; }
+body:not(.is-auth) .panel > h2:has(+ .l-top) { margin-bottom: 14px; }
