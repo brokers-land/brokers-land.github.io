@@ -65,26 +65,17 @@
     return '';
   }
 
-  // ภาพแทนเมื่อยังไม่มีรูป: ผังแปลงที่ดิน
-  function plotSvg(l) {
-    var seed = (n(l.id) * 9301 + 49297) % 233280, r = function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
-    var pts = [[60 + r() * 30, 40 + r() * 20], [300 + r() * 40, 30 + r() * 30], [330 + r() * 30, 170 + r() * 30], [70 + r() * 40, 190 + r() * 20]];
-    var poly = pts.map(function (p) { return p[0].toFixed(0) + ',' + p[1].toFixed(0); }).join(' ');
-    var grid = '';
-    for (var x = 0; x <= 400; x += 25) grid += '<line x1="' + x + '" y1="0" x2="' + x + '" y2="250" />';
-    for (var y = 0; y <= 250; y += 25) grid += '<line x1="0" y1="' + y + '" x2="400" y2="' + y + '" />';
-    var marks = pts.map(function (p) { return '<rect x="' + (p[0] - 4).toFixed(0) + '" y="' + (p[1] - 4).toFixed(0) + '" width="8" height="8" style="fill:var(--sold)" />'; }).join('');
-    return '<svg viewBox="0 0 400 250" role="img" aria-label="ผังแปลงที่ดิน"><rect width="400" height="250" style="fill:var(--field-soft)"/>' +
-      '<g style="stroke:var(--line)" stroke-width="1">' + grid + '</g>' +
-      '<polygon points="' + poly + '" style="fill:color-mix(in srgb, var(--field) 18%, transparent);stroke:var(--field)" stroke-width="2" stroke-dasharray="6 4"/>' + marks +
-      '<text x="200" y="125" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="22" style="fill:var(--field)">' + esc(deedNotation(l)) + '</text>' +
-      '<text x="200" y="150" text-anchor="middle" font-size="12" style="fill:var(--ink-2)">ไร่-งาน-ตร.ว.</text></svg>';
+  // ภาพแทนเมื่อยังไม่มีรูป: ภาพกลาง ๆ เหมือนกันทุกแปลง ไม่วาดรูปร่างแปลงเพราะไม่ใช่ของจริง
+  function noPhoto() {
+    return '<svg viewBox="0 0 400 250" role="img" aria-label="ยังไม่มีรูป"><rect width="400" height="250" style="fill:var(--field-soft)"/>' +
+      '<g fill="none" style="stroke:var(--field)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" opacity=".45"><rect x="155" y="68" width="90" height="70" rx="10"/><circle cx="180" cy="91" r="7"/><path d="M158 130l25-22 17 14 20-22 23 24"/></g>' +
+      '<text x="200" y="174" text-anchor="middle" font-size="17" style="fill:var(--ink-2)">ยังไม่มีรูป</text></svg>';
   }
-  function cover(l) { var s = l.images && l.images.length ? imgSrc(l.images[0]) : ''; return s ? '<img src="' + esc(s) + '" alt="" loading="lazy">' : plotSvg(l); }
+  function cover(l) { var s = l.images && l.images.length ? imgSrc(l.images[0]) : ''; return s ? '<img src="' + esc(s) + '" alt="" loading="lazy">' : noPhoto(); }
 
   function card(l, S) {
     var pw = perWa(l), show = S.showPrice !== false;
-    return '<a class="card" href="#land-' + n(l.id) + '"><div class="thumb">' + cover(l) +
+    return '<a class="card' + (l.status === 'sold' ? ' sold' : '') + '" href="#land-' + n(l.id) + '"><div class="thumb">' + cover(l) +
       '<span class="chip ' + esc(l.status) + '" data-tip="' + esc(STATUS_TIP[l.status] || '') + '">' + (STATUS[l.status] || '') + '</span>' +
       (l.sample ? '<span class="tag" data-tip="ประกาศตัวอย่าง ผู้ดูแลลบได้จากหน้า Admin">ตัวอย่าง</span>' : (l.featured ? '<span class="tag" data-tip="ประกาศแนะนำจากเรา">แนะนำ</span>' : '')) + '</div>' +
       '<div class="card-b"><h3>' + esc(l.title) + '</h3><div class="loc">' + esc(locText(l) || '-') + '</div>' +
@@ -123,6 +114,6 @@
     logo: logo, STATUS: STATUS, STATUS_TIP: STATUS_TIP, DEED_TIP: DEED_TIP, TYPES: TYPES, DEEDS: DEEDS,
     areaTip: areaTip, perWaTip: perWaTip, info: info, fmtDate: fmtDate, skCards: skCards, skHome: skHome, skTable: skTable, esc: esc, n: n, fmt: fmt, totalWa: totalWa, deedNotation: deedNotation,
     priceShort: priceShort, perWa: perWa, locText: locText, code: code, hasCoords: hasCoords, safeHttps: safeHttps,
-    imgSrc: imgSrc, plotSvg: plotSvg, cover: cover, card: card, header: header, footer: footer, toast: toast
+    imgSrc: imgSrc, noPhoto: noPhoto, cover: cover, card: card, header: header, footer: footer, toast: toast
   };
 })();

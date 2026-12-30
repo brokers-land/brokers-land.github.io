@@ -4,7 +4,8 @@
   var B = window.BL, esc = B.esc, n = B.n, fmt = B.fmt;
   var app = document.getElementById('app');
   var STATE = null, S = null;
-  var ui = { q: '', province: '', type: '', status: '', minP: '', maxP: '', minR: '', maxR: '', sort: 'new' };
+  var ui = { q: '', province: '', type: '', status: '', minP: '', maxP: '', minR: '', maxR: '', sort: 'new', open: false };
+  var FILTERS = ['status', 'minP', 'maxP', 'minR', 'maxR'];
 
   function visible() { return STATE.lands.filter(function (l) { return l.published; }); }
   function provinces() { var s = {}; visible().forEach(function (l) { if (l.province) s[l.province] = 1; }); return Object.keys(s).sort(function (a, b) { return a.localeCompare(b, 'th'); }); }
@@ -31,7 +32,9 @@
       'a-desc': function (a, b) { return B.totalWa(b) - B.totalWa(a); },
       'a-asc': function (a, b) { return B.totalWa(a) - B.totalWa(b); }
     };
-    return list.sort(sorts[ui.sort] || sorts['new']);
+    var by = sorts[ui.sort] || sorts['new'];
+    // แปลงที่ขายแล้วอยู่ท้ายสุดเสมอ ไม่ว่าเรียงแบบไหน
+    return list.sort(function (a, b) { return ((a.status === 'sold') - (b.status === 'sold')) || by(a, b); });
   }
 
   function route() {
@@ -43,8 +46,15 @@
     var r = route();
     var nav = '<a class="btn ghost sm" href="#">ประกาศทั้งหมด</a>' + (S.phone ? '<a class="btn sm num" href="tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')) + '" data-tip="กดเพื่อโทรหาเรา">โทร ' + esc(S.phone) + '</a>' : '');
     document.title = (r.view === 'land' && findLand(r.id) ? findLand(r.id).title + ' | ' : '') + S.siteName;
-    app.innerHTML = B.header(S, nav) + (r.view === 'land' ? landPage(r.id) : homePage()) + B.footer(S);
+    app.innerHTML = B.header(S, nav) + (r.view === 'land' ? landPage(r.id) : homePage()) + B.footer(S) + callBar();
     if (r.view === 'home') drawContours();
+  }
+
+  function telHref() { return 'tel:' + esc(String(S.phone).replace(/[^0-9+]/g, '')); }
+  function lineHref() { return 'https://line.me/R/ti/p/' + encodeURIComponent(S.line); }
+  function callBar() {
+    if (!S.phone && !S.line) return '';
+    return '<div class="callbar">' + (S.phone ? '<a class="btn" href="' + telHref() + '">โทรหาเรา</a>' : '') + (S.line ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + lineHref() + '">ทัก LINE</a>' : '') + '</div>';
   }
 
   function findLand(id) { for (var i = 0; i < STATE.lands.length; i++) if (STATE.lands[i].id === id && STATE.lands[i].published) return STATE.lands[i]; return null; }
@@ -63,12 +73,13 @@
   }
 
   function resultsHtml() {
-    var list = filtered();
-    var bar = '<div class="bar">' +
+    var list = filtered(), on = FILTERS.filter(function (k) { return ui[k]; }).length;
+    var bar = '<div class="bar"><button type="button" class="btn ghost sm f-toggle" data-filters aria-controls="f-more" aria-expanded="' + ui.open + '">ตัวกรอง' + (on ? ' (' + on + ')' : '') + '</button><div class="f-more' + (ui.open ? ' open' : '') + '" id="f-more">' +
       '<label>สถานะ <select id="f-status"><option value="">ทั้งหมด</option>' + Object.keys(B.STATUS).map(function (k) { return '<option data-dot="' + k + '" value="' + k + '"' + (ui.status === k ? ' selected' : '') + '>' + B.STATUS[k] + '</option>'; }).join('') + '</select></label>' +
       '<label>ราคา (ล้าน) <input id="f-minP" type="number" min="0" step="0.1" placeholder="ต่ำสุด" value="' + esc(ui.minP) + '"> – <input id="f-maxP" type="number" min="0" step="0.1" placeholder="สูงสุด" value="' + esc(ui.maxP) + '"></label>' +
       '<label>ขนาด (ไร่) <input id="f-minR" type="number" min="0" step="0.25" placeholder="ต่ำสุด" value="' + esc(ui.minR) + '"> – <input id="f-maxR" type="number" min="0" step="0.25" placeholder="สูงสุด" value="' + esc(ui.maxR) + '"></label>' +
-      '<label>เรียง <select id="f-sort">' + [['new', 'แนะนำ/ล่าสุด'], ['p-asc', 'ราคาต่ำ → สูง'], ['p-desc', 'ราคาสูง → ต่ำ'], ['a-desc', 'ขนาดใหญ่ → เล็ก'], ['a-asc', 'ขนาดเล็ก → ใหญ่']].map(function (o) { return '<option value="' + o[0] + '"' + (ui.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      (on ? '<button type="button" class="btn ghost sm" data-clear-filters>ล้างตัวกรอง</button>' : '') + '</div>' +
+      '<label class="f-sort"><span class="f-lbl">เรียง</span> <select id="f-sort" aria-label="เรียงลำดับ">' + [['new', 'แนะนำ/ล่าสุด'], ['p-asc', 'ราคาต่ำ → สูง'], ['p-desc', 'ราคาสูง → ต่ำ'], ['a-desc', 'ขนาดใหญ่ → เล็ก'], ['a-asc', 'ขนาดเล็ก → ใหญ่']].map(function (o) { return '<option value="' + o[0] + '"' + (ui.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<span class="count">พบ <span class="num">' + list.length + '</span> ประกาศ</span></div>';
     var cards = list.length ? list.map(function (l) { return B.card(l, S); }).join('') : '<div class="empty">ไม่พบที่ดินตามเงื่อนไขที่ค้นหา</div>';
     return bar + '<div class="grid">' + cards + '</div>';
@@ -83,7 +94,7 @@
     if (!l) return '<section class="wrap"><div class="empty" style="margin-block:40px">ไม่พบประกาศนี้ <a href="#">กลับหน้าแรก</a></div></section>';
     var imgs = (l.images || []).map(B.imgSrc).filter(Boolean);
     var pw = B.perWa(l), w = B.totalWa(l), show = S.showPrice !== false;
-    var gal = '<div class="gal-main" id="gal-main">' + (imgs.length ? '<img src="' + esc(imgs[0]) + '" alt="' + esc(l.title) + '">' : B.plotSvg(l)) + '</div>';
+    var gal = '<div class="gal-main" id="gal-main">' + (imgs.length ? '<img src="' + esc(imgs[0]) + '" alt="' + esc(l.title) + '">' : B.noPhoto()) + '</div>';
     if (imgs.length > 1) gal += '<div class="gal-thumbs">' + imgs.map(function (s, i) { return '<button type="button" data-gal="' + esc(s) + '" aria-current="' + (i === 0) + '" aria-label="รูปที่ ' + (i + 1) + '"><img src="' + esc(s) + '" alt="" loading="lazy"></button>'; }).join('') + '</div>';
     var listed = l.listed || l.updated;
     var rows = [['รหัสประกาศ', B.code(l)], ['ประเภทที่ดิน', l.type], ['เอกสารสิทธิ์', l.deed, B.DEED_TIP[l.deed]], ['จังหวัด', l.province], ['อำเภอ/เขต', l.district], ['ตำบล/แขวง', l.subdistrict], ['ที่ตั้ง/ถนน', l.address], ['ทางเข้า-ออก', l.road], ['สาธารณูปโภค', l.utilities], ['ลงประกาศเมื่อ', listed ? B.fmtDate(listed, true) : '']]
@@ -150,6 +161,8 @@
   });
   app.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-filters')) { ui.open = !ui.open; refreshResults(); var ft = app.querySelector('[data-filters]'); if (ft) ft.focus(); return; }
+    if (b.hasAttribute('data-clear-filters')) { FILTERS.forEach(function (k) { ui[k] = ''; }); refreshResults(); return; }
     if (b.dataset.gal) {
       var gm = document.getElementById('gal-main'); gm.innerHTML = '<img src="' + esc(b.dataset.gal) + '" alt="">'; window.UI && window.UI.enhance(gm);
       Array.prototype.forEach.call(document.querySelectorAll('.gal-thumbs button'), function (x) { x.setAttribute('aria-current', String(x === b)); });
