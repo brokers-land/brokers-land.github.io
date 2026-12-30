@@ -36,7 +36,7 @@
    "lng": 99.013,
    "status": "available",
    "featured": true,
-   "published": true,
+   "published": false,
    "images": [],
    "updated": "2026-11-17"
   },
@@ -61,7 +61,7 @@
    "lng": 102.2,
    "status": "available",
    "featured": true,
-   "published": true,
+   "published": false,
    "images": [],
    "updated": "2026-11-17"
   },
@@ -85,7 +85,7 @@
    "lng": 100.41,
    "status": "available",
    "featured": false,
-   "published": true,
+   "published": false,
    "images": [
     "uploads/1798616543359-w6f1en.jpg"
    ],
@@ -95,12 +95,12 @@
   },
   {
    "id": 4,
-   "title": "บ้าน",
+   "title": "ที่ดิน 5 ไร่ บ้านข่อย เมืองลพบุรี",
    "type": "ที่ดินเปล่า",
    "deed": "โฉนด (น.ส.4จ.)",
    "province": "ลพบุรี",
-   "district": "บ้านข่อย",
-   "subdistrict": "เมือง",
+   "district": "เมืองลพบุรี",
+   "subdistrict": "บ้านข่อย",
    "address": "150",
    "rai": 5,
    "ngan": 0,
@@ -121,7 +121,7 @@
   },
   {
    "id": 5,
-   "title": "ระยอง",
+   "title": "ที่ดินเปล่า 15 ไร่ ปลวกแดง ระยอง",
    "type": "ที่ดินเปล่า",
    "deed": "โฉนด (น.ส.4จ.)",
    "province": "ระยอง",
@@ -146,5 +146,5 @@
    "updated": "2026-12-30"
   }
  ],
- "rev": 1798629820537
+ "rev": 1798630062605
 }
