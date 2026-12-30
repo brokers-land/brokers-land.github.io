@@ -133,13 +133,13 @@
    "lat": "",
    "lng": "",
    "status": "available",
-   "featured": true,
+   "featured": false,
    "published": true,
    "images": [],
    "listed": "2026-12-01",
    "soldDate": "",
-   "updated": "2026-12-01"
+   "updated": "2026-12-30"
   }
  ],
- "rev": 1796134162841
+ "rev": 1798601086588
 }
