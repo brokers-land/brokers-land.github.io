@@ -67,7 +67,6 @@
   },
   {
    "id": 3,
-   "sample": true,
    "title": "ที่ดินแปลงเล็ก ทำเลดี ใกล้รถไฟฟ้า นนทบุรี",
    "type": "ที่อยู่อาศัย",
    "deed": "โฉนด (น.ส.4จ.)",
@@ -87,9 +86,12 @@
    "status": "available",
    "featured": false,
    "published": true,
-   "images": [],
+   "images": [
+    "uploads/1798616543359-w6f1en.jpg"
+   ],
    "updated": "2026-12-30",
-   "soldDate": ""
+   "soldDate": "",
+   "listed": "2026-12-30"
   },
   {
    "id": 4,
@@ -144,5 +146,5 @@
    "updated": "2026-12-30"
   }
  ],
- "rev": 1798616381700
+ "rev": 1798616547571
 }
