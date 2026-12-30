@@ -151,10 +151,11 @@ footer ul { list-style: none; padding: 0; margin: 6px 0 0; color: var(--ink-2); 
 .crm-views { display: flex; gap: 6px; }
 .crm-views .btn { margin-left: 0; }
 .crm-views button[aria-pressed="true"] { background: var(--field); color: var(--field-ink); }
-.crm-head { margin-bottom: 18px; }
+.crm-head { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-bottom: 14px; }
 .crm-back { background: none; border: 0; padding: 0; color: var(--ink-2); font-size: .9rem; cursor: pointer; }
 .crm-back:hover { color: var(--field); text-decoration: underline; }
-.crm-head h1 { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 1.5rem; margin-top: 4px; overflow-wrap: anywhere; }
+.crm-head h1 { font-size: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.crm-call { font-weight: 400; font-size: .85rem; margin-left: 6px; }
 .listbar .dd { width: 190px; }
 .crm-daypick { width: 220px; }
 .crm-talking { background: var(--field); } .crm-visit { background: var(--hold); } .crm-deal { background: var(--ok); } .crm-lost { background: var(--ink-2); }
