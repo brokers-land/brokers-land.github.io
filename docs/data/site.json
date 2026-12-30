@@ -109,10 +109,12 @@
    "lat": "",
    "lng": "",
    "status": "available",
-   "featured": true,
+   "featured": false,
    "published": true,
    "images": [],
-   "updated": "2026-11-17"
+   "updated": "2026-12-30",
+   "listed": "2026-11-17",
+   "soldDate": ""
   },
   {
    "id": 5,
@@ -141,5 +143,5 @@
    "updated": "2026-12-30"
   }
  ],
- "rev": 1798601086588
+ "rev": 1798601166588
 }
