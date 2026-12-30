@@ -88,7 +88,7 @@
   function watchLive(rev) {
     clearTimeout(watchTimer);
     var started = Date.now();
-    setLive('wait', 'กำลังอัปเดตหน้าเว็บ… (ปกติ 1–2 นาที)');
+    setLive('wait', '✓ บันทึกแล้ว · ลูกค้าจะเห็นข้อมูลใหม่ภายใน 1–2 นาที');
     (function check() {
       fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
         if (d.rev === rev) { setLive('ok', '✓ หน้าเว็บอัปเดตแล้ว ลูกค้าเห็นข้อมูลใหม่แล้ว'); B.toast('หน้าเว็บอัปเดตแล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
