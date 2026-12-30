@@ -100,19 +100,24 @@
     parts.pub.lands.forEach(function (l) { pages[l.id + '.html'] = window.LANDPAGE.html(l, parts.pub.settings, root); });
     var head, baseTree, newSha, oldPages = [], known = dataSha; // จำเลขชุดข้อมูลตอนเริ่ม ใช้ตรวจว่ามีใครแก้ไปก่อนหรือไม่
     var ref = 'heads/' + encodeURIComponent(CFG.branch);
-    function blob(content, encoding) { return gh('POST', repoPath + '/git/blobs', { content: content, encoding: encoding }).then(function (b) { return b.sha; }); }
+    function blob(content, encoding) { return gh('POST', repoPath + '/git/blobs', { content: content, encoding: encoding }); }
+    function early(p) { p.catch(function () {}); return p; } // ผิดพลาดก็ไปแจ้งตอนที่รอผล
+    function siteBlob() { return blob(JSON.stringify(parts.pub, null, 1) + '\n', 'utf-8'); }
+    // ขั้นที่ไม่ต้องรอกันส่งพร้อมกัน จะได้บันทึกเร็ว: รูปส่งเลย ส่วน site.json ส่งเลยเฉพาะเมื่อไม่มีอะไรต้องเขียนลงที่ซ่อนก่อน
+    var imgBlobs = newImages.map(function (img) { return early(blob(img.data.split(',')[1], 'base64')); });
+    var dataBlob = privContent(final) === privContent(PRIV) ? early(siteBlob()) : null;
     return gh('GET', repoPath + '/git/ref/' + ref).then(function (r) {
       head = r.object.sha;
-      return gh('GET', repoPath + '/git/commits/' + head);
-    }).then(function (c) {
-      baseTree = c.tree.sha;
-      return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + head);
-    }).then(function (f) {
-      if (f.sha !== known) { var e = new Error('conflict'); e.conflict = true; throw e; }
-      // ลบได้เฉพาะไฟล์ที่มีอยู่จริง ไม่งั้น GitHub จะไม่รับทั้งชุด
-      return gh('GET', repoPath + '/contents/' + DIR + 'land?ref=' + head).catch(function (err) { if (err.status === 404) return []; throw err; });
-    }).then(function (files) {
-      oldPages = files.map(function (f) { return f.name; }).filter(function (f) { return /^\d+\.html$/.test(f); });
+      return Promise.all([
+        gh('GET', repoPath + '/git/commits/' + head),
+        gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + head),
+        // ลบได้เฉพาะไฟล์ที่มีอยู่จริง ไม่งั้น GitHub จะไม่รับทั้งชุด
+        gh('GET', repoPath + '/contents/' + DIR + 'land?ref=' + head).catch(function (err) { if (err.status === 404) return []; throw err; })
+      ]);
+    }).then(function (got) {
+      baseTree = got[0].tree.sha;
+      if (got[1].sha !== known) { var e = new Error('conflict'); e.conflict = true; throw e; }
+      oldPages = got[2].map(function (f) { return f.name; }).filter(function (f) { return /^\d+\.html$/.test(f); });
       // เขียนที่ซ่อนก่อนเสมอ และยังไม่ลบของที่กำลังจะเปิดให้เห็น ถ้าขั้นต่อไปพลาดข้อมูลจะไม่หาย
       if (PRIV.err) {
         if (!final.lands.length && next.settings.showPrice !== false && S.showPrice !== false) return;
@@ -123,8 +128,9 @@
       if (next.settings.showPrice !== false) Object.keys(PRIV.prices).forEach(function (id) { if (shown[id]) keep.prices[id] = PRIV.prices[id]; });
       return putHidden(keep, next.rev);
     }).then(function () {
-      return Promise.all([blob(JSON.stringify(parts.pub, null, 1) + '\n', 'utf-8')].concat(newImages.map(function (img) { return blob(img.data.split(',')[1], 'base64'); })));
-    }).then(function (shas) {
+      return Promise.all([dataBlob || siteBlob()].concat(imgBlobs));
+    }).then(function (blobs) {
+      var shas = blobs.map(function (b) { return b.sha; });
       newSha = shas[0];
       var entries = shas.map(function (sha, i) { return { path: i ? DIR + newImages[i - 1].path : DATA_PATH, mode: '100644', type: 'blob', sha: sha }; });
       Object.keys(pages).forEach(function (f) { entries.push({ path: DIR + 'land/' + f, mode: '100644', type: 'blob', content: pages[f] }); });
@@ -210,13 +216,13 @@
   function watchLive(rev) {
     clearTimeout(watchTimer);
     var started = Date.now();
-    setLive('wait', '✓ บันทึกแล้ว · ลูกค้าที่เปิดหรือรีเฟรชหน้าเว็บจะเห็นข้อมูลใหม่ · ก่อนส่งลิงก์ใน LINE รอ 1–2 นาที');
+    setLive('wait', '✓ บันทึกแล้ว ลูกค้าเปิดหรือรีเฟรชหน้าเว็บก็เห็นเลย · รูปตัวอย่างตอนส่งลิงก์ใน LINE จะพร้อมใน 1–2 นาที');
     (function check() {
       fetch('data/site.json?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.rev === rev) { setLive('ok', '✓ หน้าเว็บอัปเดตครบแล้ว ส่งลิงก์ให้ลูกค้าได้เลย'); B.toast('หน้าเว็บอัปเดตแล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
+        if (d.rev === rev) { setLive('ok', '✓ พร้อมส่งลิงก์ใน LINE แล้ว'); watchTimer = setTimeout(function () { setLive('', ''); }, 15000); return; }
         throw new Error('old');
       }).catch(function () {
-        if (Date.now() - started > 6 * 60 * 1000) { setLive('err', 'หน้าเว็บยังไม่อัปเดต ลองรีเฟรชหน้าเว็บอีกครั้งในอีกสักครู่'); return; }
+        if (Date.now() - started > 6 * 60 * 1000) { setLive('err', 'บันทึกแล้ว แต่ตัวอย่างลิงก์ใน LINE ยังไม่พร้อม รออีกสักครู่ก่อนส่งลิงก์'); return; }
         watchTimer = setTimeout(check, 6000);
       });
     })();
@@ -243,6 +249,7 @@
       capture(); if (done) done(); rebaseAll(); render();
       if (wasEdit && !ui.edit) window.scrollTo(0, 0);
       B.toast(msg);
+      try { localStorage.setItem('bl-saved', String(next.rev)); } catch (e) {} // บอกหน้าลูกค้าที่เปิดค้างในเครื่องนี้ให้โหลดใหม่
       watchLive(next.rev);
     }, function (err) {
       ui.busy = false; ui.saving = '';

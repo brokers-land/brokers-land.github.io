@@ -221,7 +221,7 @@
   var CFG = window.BL_CONFIG || {}, DIR = CFG.dir ? CFG.dir.replace(/\/+$/, '') + '/' : '';
   var repoUrl = [CFG.owner, CFG.repo].map(encodeURIComponent).join('/');
   var FRESH_URL = CFG.owner && CFG.repo ? 'https://api.github.com/repos/' + repoUrl + '/contents/' + DIR + 'data/site.json' + (CFG.branch ? '?ref=' + encodeURIComponent(CFG.branch) : '') : '';
-  var FRESH_GAP = 2 * 60 * 1000, PAUSE_KEY = 'bl-fresh-pause';
+  var FRESH_GAP = 30 * 1000, PAUSE_KEY = 'bl-fresh-pause';
   var lastJson = '', booting = true, loading = false, freshAt = 0, freshBusy = false, gotFresh = false;
 
   function pausedUntil() { try { return Number(localStorage.getItem(PAUSE_KEY)) || 0; } catch (e) { return 0; } }
@@ -263,6 +263,8 @@
     freshBusy = true; freshAt = Date.now();
     var limit = window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined;
     return fetch(FRESH_URL, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store', signal: limit }).then(function (r) {
+      // ใกล้เต็มโควตาแล้วให้ถามห่างขึ้น
+      var left = r.headers.get('X-RateLimit-Remaining'); FRESH_GAP = left !== null && n(left) < 20 ? 5 * 60 * 1000 : 30 * 1000;
       if (r.ok) return r.text().then(function (text) { apply(text, true); });
       // โควตาเต็ม: หยุดถามจนถึงเวลาที่ GitHub บอก
       if (r.status === 403 || r.status === 429) pause(Math.min(n(r.headers.get('X-RateLimit-Reset')) * 1000 || Infinity, Date.now() + 60 * 60 * 1000));
@@ -284,6 +286,12 @@
     });
   }
   function comeBack() { if (!STATE) return; loadSite(); if (Date.now() - freshAt > FRESH_GAP) loadFresh(); }
+
+  // admin เพิ่งบันทึกในเบราว์เซอร์เดียวกัน: โหลดใหม่ทันที (GitHub อาจใช้เวลา 1–3 วินาทีกว่าจะตอบชุดใหม่)
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'bl-saved' || !e.newValue) return;
+    [0, 2000, 4000, 8000].forEach(function (ms) { setTimeout(function () { if (STATE && n(STATE.rev) < n(e.newValue)) loadFresh(); }, ms); });
+  });
 
   // รูปที่เพิ่งลงยังไม่ขึ้นบนเว็บ: ดึงจาก GitHub ก่อน ถ้าไม่มีจริง ๆ ใช้ภาพแทน
   app.addEventListener('error', function (e) {
