@@ -11,7 +11,7 @@
   var app = document.getElementById('app');
   var token = '';
   var STATE = null, S = null, dataSha = null;
-  var ui = { tab: window.DASH && window.CRM ? 'home' : 'lands', q: '', edit: false, key: '', drafts: {}, site: null, pending: null, saving: '', busy: false, error: '' };
+  var ui = { tab: window.DASH && window.CRM ? 'home' : 'lands', q: '', edit: false, key: '', drafts: {}, site: null, pending: [], saving: '', busy: false, error: '' };
 
   // ---------- GitHub API ----------
   function gh(method, path, body) {
@@ -33,22 +33,69 @@
     return new TextDecoder().decode(bytes);
   }
 
+  // ---------- ข้อมูลที่ซ่อนจากลูกค้า ----------
+  // site.json เป็นสาธารณะ จึงมีเฉพาะสิ่งที่ลูกค้าเห็นได้ ประกาศที่ซ่อนและราคาที่ปิดไว้เก็บใน hidden.json ของ repo ส่วนตัว
+  var HIDDEN = 'hidden.json';
+  var PRIV = null; // { rev, lands, prices, sha } หรือ { err } ถ้าอ่าน repo ส่วนตัวไม่ได้
+  function privContent(p) { return JSON.stringify([p.lands, p.prices]); }
+  function loadHidden() {
+    if (!window.CRM || !CFG.crmRepo) return Promise.resolve({ lands: [], prices: {}, err: 'ยังไม่ได้ตั้งค่า repository ส่วนตัว' });
+    return window.CRM.readFile(HIDDEN, {}).then(function (r) {
+      return { rev: r.data.rev, lands: r.data.lands || [], prices: r.data.prices || {}, sha: r.sha };
+    }, function (e) {
+      if (!e.code && e.status !== 403) throw e; // เน็ตหรือ Token มีปัญหา: ถือว่าโหลดไม่สำเร็จทั้งชุด
+      return { lands: [], prices: {}, err: window.CRM.errText(e) };
+    });
+  }
+  // รวมสองไฟล์ให้หน้า admin เห็นครบ ถ้าประกาศอยู่ทั้งสองที่ให้ยึดไฟล์สาธารณะ
+  function merge(pub, priv) {
+    var ids = {};
+    pub.lands.forEach(function (l) { ids[l.id] = 1; if (!('price' in l)) l.price = priv.prices[l.id] || 0; });
+    pub.lands = pub.lands.concat(clone(priv.lands.filter(function (l) { return !ids[l.id]; })));
+    pub.lands.forEach(function (l) { pub.nextId = Math.max(pub.nextId, l.id + 1); });
+    return pub;
+  }
+  function split(all) {
+    var pub = clone(all), priv = { lands: [], prices: {} };
+    pub.lands = pub.lands.filter(function (l) { if (!l.published) priv.lands.push(l); return l.published; });
+    if (pub.settings.showPrice === false) pub.lands.forEach(function (l) { if (n(l.price)) priv.prices[l.id] = l.price; delete l.price; });
+    return { pub: pub, priv: priv };
+  }
+  function putHidden(p, rev) {
+    if (privContent(p) === privContent(PRIV)) return Promise.resolve();
+    return window.CRM.writeFile(HIDDEN, { rev: rev, lands: p.lands, prices: p.prices }, PRIV.sha, 'Update hidden listings').then(function (sha) {
+      PRIV = { rev: rev, lands: p.lands, prices: p.prices, sha: sha };
+    }, function (e) {
+      if (e.status === 409 || e.status === 422) e.conflict = true;
+      else if (!e.status && !e.code) e.unsure = true;
+      else if (e.status !== 401) e.hidden = window.CRM.errText(e);
+      throw e;
+    });
+  }
+
   function loadData() {
-    return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + encodeURIComponent(CFG.branch)).then(function (f) {
+    var priv;
+    return loadHidden().then(function (p) { priv = p; return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + encodeURIComponent(CFG.branch)); }).then(function (f) {
       // ไฟล์เกิน 1MB GitHub ไม่ส่งเนื้อหามาด้วย ต้องขอผ่าน blobs
       return f.content ? f : gh('GET', repoPath + '/git/blobs/' + f.sha);
     }).then(function (f) {
       var data = JSON.parse(b64ToText(f.content));
-      dataSha = f.sha; STATE = data; S = data.settings;
+      var inPub = {}; data.lands.forEach(function (l) { inPub[l.id] = 1; });
+      dataSha = f.sha; PRIV = priv; STATE = merge(data, priv); S = STATE.settings;
       // การบันทึกครั้งก่อนที่ไม่รู้ผล (เน็ตหลุด): ถ้าเข้าไปแล้วให้ปิดร่างนั้น จะได้ไม่บันทึกซ้ำ
-      var p = ui.pending; ui.pending = null;
-      if (p && p.rev === STATE.rev) { capture(); if (p.done) p.done(); B.toast('ข้อมูลที่บันทึกก่อนหน้านี้เข้าเรียบร้อยแล้ว'); }
+      var tried = ui.pending; ui.pending = [];
+      tried.forEach(function (p) {
+        // ประกาศที่ซ่อนถูกเขียนลง repo ส่วนตัวก่อน จึงอาจเข้าแล้วแม้ไฟล์สาธารณะยังไม่เปลี่ยน
+        if (p.rev !== STATE.rev && !(p.rev === PRIV.rev && p.item && findLand(p.item) && !inPub[p.item])) return;
+        capture(); if (p.done) p.done(); B.toast('ข้อมูลที่บันทึกก่อนหน้านี้เข้าเรียบร้อยแล้ว');
+      });
       rebaseAll();
     });
   }
 
   // บันทึกทุกอย่างใน 1 commit: site.json + รูปใหม่ + ลบรูปที่ไม่ใช้แล้ว
   function commit(next, newImages, removedPaths, message) {
+    var parts = split(next), final = parts.priv;
     var head, baseTree, newSha, known = dataSha; // จำเลขชุดข้อมูลตอนเริ่ม ใช้ตรวจว่ามีใครแก้ไปก่อนหรือไม่
     var ref = 'heads/' + encodeURIComponent(CFG.branch);
     function blob(content, encoding) { return gh('POST', repoPath + '/git/blobs', { content: content, encoding: encoding }).then(function (b) { return b.sha; }); }
@@ -60,7 +107,17 @@
       return gh('GET', repoPath + '/contents/' + DATA_PATH + '?ref=' + head);
     }).then(function (f) {
       if (f.sha !== known) { var e = new Error('conflict'); e.conflict = true; throw e; }
-      return Promise.all([blob(JSON.stringify(next, null, 1) + '\n', 'utf-8')].concat(newImages.map(function (img) { return blob(img.data.split(',')[1], 'base64'); })));
+      // เขียนที่ซ่อนก่อนเสมอ และยังไม่ลบของที่กำลังจะเปิดให้เห็น ถ้าขั้นต่อไปพลาดข้อมูลจะไม่หาย
+      if (PRIV.err) {
+        if (!final.lands.length && next.settings.showPrice !== false && S.showPrice !== false) return;
+        var no = new Error('hidden'); no.hidden = PRIV.err; throw no;
+      }
+      var shown = {}; parts.pub.lands.forEach(function (l) { shown[l.id] = 1; });
+      var keep = { lands: final.lands.concat(PRIV.lands.filter(function (l) { return shown[l.id]; })), prices: clone(final.prices) };
+      if (next.settings.showPrice !== false) Object.keys(PRIV.prices).forEach(function (id) { if (shown[id]) keep.prices[id] = PRIV.prices[id]; });
+      return putHidden(keep, next.rev);
+    }).then(function () {
+      return Promise.all([blob(JSON.stringify(parts.pub, null, 1) + '\n', 'utf-8')].concat(newImages.map(function (img) { return blob(img.data.split(',')[1], 'base64'); })));
     }).then(function (shas) {
       newSha = shas[0];
       var entries = shas.map(function (sha, i) { return { path: i ? DIR + newImages[i - 1].path : DATA_PATH, mode: '100644', type: 'blob', sha: sha }; });
@@ -75,7 +132,11 @@
         return gh('GET', repoPath + '/git/ref/' + ref).then(function (r) { return r.object.sha; }, function () { err.unsure = true; throw err; })
           .then(function (sha) { if (sha !== c.sha) throw err; });
       });
-    }).then(function () { dataSha = newSha; STATE = next; S = next.settings; });
+    }).then(function () {
+      dataSha = newSha; STATE = next; S = next.settings;
+      // เก็บกวาดสำเนาที่เปิดให้เห็นแล้ว ถ้าไม่สำเร็จไม่เป็นไร การบันทึกครั้งหน้าจะทำให้เอง
+      if (!PRIV.err) return putHidden(final, next.rev).catch(function () {});
+    });
   }
 
   // ---------- ร่างที่ยังไม่บันทึก ----------
@@ -143,7 +204,7 @@
   }
 
   // key = ฟอร์มที่กำลังบันทึก (ล็อกไว้ระหว่างบันทึก), done = ทำเมื่อบันทึกสำเร็จ
-  function save(next, msg, commitMsg, key, done) {
+  function save(next, msg, commitMsg, key, done, item) {
     if (ui.busy) return;
     next.rev = Date.now();
     // รูปใหม่ (ยังเป็น data URL) → แปลงเป็นไฟล์ใน uploads/
@@ -159,15 +220,16 @@
     ui.busy = true; ui.saving = key || ''; ui.error = ''; render();
     return commit(next, newImages, removed, commitMsg || msg).then(function () {
       var wasEdit = ui.edit;
-      ui.busy = false; ui.saving = ''; ui.pending = null;
+      ui.busy = false; ui.saving = ''; ui.pending = [];
       capture(); if (done) done(); rebaseAll(); render();
       if (wasEdit && !ui.edit) window.scrollTo(0, 0);
       B.toast(msg);
       watchLive(next.rev);
     }, function (err) {
       ui.busy = false; ui.saving = '';
-      if (err.unsure) ui.pending = { rev: next.rev, done: done };
+      if (!err.conflict) ui.pending.push({ rev: next.rev, done: done, item: item });
       if (err.conflict) ui.error = 'มีการแก้ไขข้อมูลจากที่อื่นก่อนหน้านี้ กด "โหลดข้อมูลล่าสุด" แล้วบันทึกอีกครั้ง (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)';
+      else if (err.hidden) ui.error = 'ยังไม่ได้บันทึก เพราะประกาศที่ซ่อนและราคาที่ปิดไว้ต้องเก็บใน repository ส่วนตัว · ' + err.hidden;
       else if (err.unsure) ui.error = 'เน็ตหลุดระหว่างบันทึก ยังไม่แน่ใจว่าเข้าหรือยัง กด "โหลดข้อมูลล่าสุด" เพื่อตรวจ (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)';
       else if (err.status === 401) { logout(true); ui.loginError = 'Token หมดอายุหรือไม่ถูกต้อง กรุณาเข้าสู่ระบบใหม่ (สิ่งที่พิมพ์ไว้ในฟอร์มยังอยู่)'; }
       else if (err.status === 403 || err.status === 404) ui.error = 'Token นี้ไม่มีสิทธิ์เขียนลง repository ' + CFG.owner + '/' + CFG.repo + ' (ต้องเปิดสิทธิ์ Contents: Read and write)';
@@ -183,7 +245,7 @@
   // keep = Token ใช้ไม่ได้แล้ว แต่เก็บร่างที่พิมพ์ค้างไว้ให้ทำต่อหลังเข้าสู่ระบบใหม่
   function logout(keep) {
     if (window.CRM) window.CRM.reset(keep);
-    if (!keep) { ui.drafts = {}; ui.site = null; ui.pending = null; ui.edit = false; }
+    if (!keep) { ui.drafts = {}; ui.site = null; ui.pending = []; ui.edit = false; }
     token = ''; try { sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
   // ---------- หน้าเข้าสู่ระบบ ----------
@@ -424,6 +486,7 @@
         '<td><div class="acts"><a class="btn ghost sm" href="./#land-' + l.id + '" target="_blank" rel="noopener" data-tip="เปิดหน้าประกาศแบบที่ลูกค้าเห็น">ดู</a><button class="btn sm" data-edit="' + l.id + '"' + dis + '>แก้ไข</button><button class="btn danger sm" data-del="' + l.id + '" data-tip="กดสองครั้งเพื่อยืนยันการลบ"' + dis + '>ลบ</button></div></td></tr>';
     }).join('');
     return (ui.busy ? '<div class="note">กำลังบันทึกลง GitHub…</div>' : '') +
+      (PRIV && PRIV.err ? '<div class="note">ตอนนี้ซ่อนประกาศหรือซ่อนราคาไม่ได้ และถ้าเคยซ่อนไว้จะไม่เห็นในตารางนี้ · ' + esc(PRIV.err) + '</div>' : '') +
       '<div class="listbar"><input id="land-q" type="search" autocomplete="off" placeholder="ค้นหา ชื่อ รหัส จังหวัด อำเภอ หรือสถานะ" aria-label="ค้นหาประกาศ" value="' + esc(ui.q) + '">' +
       '<span id="land-count" class="muted" role="status"></span><button class="btn" data-edit="new"' + dis + '>+ เพิ่มประกาศที่ดิน' + (dirty(ui.drafts['new']) ? ' (มีร่างค้าง)' : '') + '</button></div>' +
       '<div class="tablewrap"><table class="list"><thead><tr><th></th><th>ประกาศ</th><th>ที่ตั้ง</th><th>ไร่-งาน-ตร.ว.</th><th>ราคา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
@@ -469,7 +532,7 @@
       '<label for="l-status">สถานะ<select id="l-status">' + statusOpts(d.status) + '</select></label>' +
       '<label for="l-listed"><span class="lbl">วันที่ลงประกาศ</span><input type="hidden" id="l-listed" value="' + esc(d.listed || d.updated || '') + '" data-datepicker data-label="วันที่ลงประกาศ"></label>' +
       '<label for="l-soldDate" id="sold-wrap"' + (d.status === 'sold' ? '' : ' hidden') + '><span class="lbl">วันที่ขายได้' + B.info('ใส่อัตโนมัติเป็นวันนี้เมื่อเปลี่ยนสถานะเป็นขายแล้ว แก้ได้') + '</span><input type="hidden" id="l-soldDate" value="' + esc(d.soldDate || '') + '" data-datepicker data-clearable data-label="วันที่ขายได้" data-placeholder="ยังไม่ระบุ"></label>' +
-      '<label class="check"><input type="checkbox" id="l-published"' + (d.published ? ' checked' : '') + '> แสดงบนหน้าเว็บ' + B.info('เอาติ๊กออกเพื่อซ่อนประกาศจากลูกค้า แต่ยังเก็บไว้ในหน้านี้') + '</label>' +
+      '<label class="check"><input type="checkbox" id="l-published"' + (d.published ? ' checked' : '') + '> แสดงบนหน้าเว็บ' + B.info('เอาติ๊กออกเพื่อซ่อนประกาศจากลูกค้า ข้อมูลจะย้ายไปเก็บใน repository ส่วนตัว ยกเว้นรูป ซึ่งยังเปิดได้จาก repository ของเว็บ') + '</label>' +
       '<label class="check"><input type="checkbox" id="l-featured"' + (d.featured ? ' checked' : '') + '> ประกาศแนะนำ' + B.info('ขึ้นก่อนประกาศอื่นและมีป้าย แนะนำ บนการ์ด') + '</label>' +
       '<button class="btn" type="submit"' + (ui.busy || h.wait ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : h.wait ? 'กำลังเตรียมรูป…' : 'บันทึกและเผยแพร่') + '</button>' +
       '<button class="btn ghost" type="button" data-cancel' + (ui.busy ? ' disabled' : '') + '>ยกเลิก</button></div></div></form>';
@@ -491,7 +554,7 @@
       field('s-address', 'ที่อยู่สำนักงาน', d.address) + '</div></div>' +
       '<div><div class="panel form contact"><h2>การแสดงผล</h2>' +
       '<label class="check"><input type="checkbox" id="s-showPrice"' + (d.showPrice !== false ? ' checked' : '') + '> แสดงราคาบนหน้าเว็บ</label>' +
-      '<span class="hint muted" style="font-size:.85rem">ถ้าไม่เลือก ทุกประกาศจะแสดง "สอบถามราคา"</span>' +
+      '<span class="hint muted" style="font-size:.85rem">ถ้าไม่เลือก ทุกประกาศจะแสดง "สอบถามราคา" และราคาจริงจะเก็บใน repository ส่วนตัว (ระวังราคาที่พิมพ์ไว้ในคำอธิบาย)</span>' +
       '<button class="btn" type="submit"' + (ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า') + '</button></div></div></form>';
   }
 
@@ -585,7 +648,7 @@
         h.d.id = item.id; h.base = clone(item);
         h.d.images = h.d.images.map(function (i) { return i && i.path && item.images.indexOf(i.path) >= 0 ? i.path : i; });
         ui.drafts[item.id] = h; if (String(ui.key) === key) ui.key = item.id;
-      });
+      }, item.id);
     } else if (id === 'siteform') {
       var next2 = cloneState(), s = next2.settings;
       if (ui.busy) return;

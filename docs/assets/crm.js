@@ -27,22 +27,26 @@
     return ctx.gh('GET', REPO).then(function (r) { if (r.private !== true) throw fail('public'); },
       function (e) { throw e.status === 404 ? fail('missing') : e; });
   }
-  function fetchData() {
+  function readFile(file, empty) {
     return checkRepo().then(function () {
-      return ctx.gh('GET', REPO + '/contents/' + FILE).then(function (f) {
+      return ctx.gh('GET', REPO + '/contents/' + file).then(function (f) {
         // ไฟล์เกิน 1MB GitHub ไม่ส่งเนื้อหามาด้วย ต้องขอผ่าน blobs
         return f.content ? f : ctx.gh('GET', REPO + '/git/blobs/' + f.sha);
       }).then(function (f) { return { sha: f.sha, data: JSON.parse(fromB64(f.content)) }; },
-        function (e) { if (e.status === 404) return { sha: null, data: { nextId: 1, nextLog: 1, customers: [] } }; throw e; });
+        function (e) { if (e.status === 404) return { sha: null, data: empty }; throw e; });
     });
   }
+  function writeFile(file, data, sha, msg) {
+    var body = { message: msg, content: toB64(JSON.stringify(data, null, 1) + '\n') };
+    if (sha) body.sha = sha;
+    return ctx.gh('PUT', REPO + '/contents/' + file, body).then(function (r) { return r.content.sha; });
+  }
+  function fetchData() { return readFile(FILE, { nextId: 1, nextLog: 1, customers: [] }); }
   function put(change, msg) {
     var next = JSON.parse(JSON.stringify(st.data));
     change(next);
     if (JSON.stringify(next) === JSON.stringify(st.data)) return Promise.resolve(); // ไม่มีอะไรเปลี่ยน หรือบันทึกเข้าไปแล้วรอบก่อน
-    var body = { message: msg, content: toB64(JSON.stringify(next, null, 1) + '\n') };
-    if (st.sha) body.sha = st.sha;
-    return ctx.gh('PUT', REPO + '/contents/' + FILE, body).then(function (r) { st.data = next; st.sha = r.content.sha; });
+    return writeFile(FILE, next, st.sha, msg).then(function (sha) { st.data = next; st.sha = sha; });
   }
   function errText(e) {
     if (e.code === 'clash') return e.text;
@@ -358,6 +362,9 @@
     STATUS: STATUS,
     info: function () { return { state: st.state, data: st.data, error: st.error }; },
     dirty: isDirty,
+    // ให้ admin.js เก็บประกาศที่ซ่อนไว้ใน repo ส่วนตัวเดียวกัน (ตรวจว่าเป็น Private ก่อนทุกครั้ง)
+    readFile: readFile, errText: errText,
+    writeFile: function (file, data, sha, msg) { return checkRepo().then(function () { return writeFile(file, data, sha, msg); }); },
     ensure: function () { if (st.state === 'idle') load(); },
     show: function (id) { if (st.busy || !st.data || !find(st.data, id)) return; st.from = 'list'; open(id); },
     filter: function (land, status) { if (st.busy) return; st.view = 'list'; st.cid = null; st.q = ''; st.land = land; st.status = status; },
